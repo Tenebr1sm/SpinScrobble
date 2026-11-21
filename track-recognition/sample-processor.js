@@ -29,7 +29,8 @@ function cleanMetadata(str) {
     if (!str) return str;
     //strips out extra data like "(2007 Stereo Mix)", "[Remaster]", or "- 2015 Remaster"
     return str.replace(/\s*[\(\[].*?(remaster|mix|live|stereo|edition|deluxe|version).*?[\)\]]\s*/gi, '')
-              .replace(/\s*-\s*.*?(remaster|mix|live|edition|deluxe|version).*/gi, '')
+              //uses \s+ to require actual spaces around the hyphen, protecting words like "Cul-de-sac"
+              .replace(/\s+-\s+.*?(remaster|mix|live|edition|deluxe|version).*/gi, '')
               .trim();
 }
 
