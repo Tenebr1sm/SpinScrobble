@@ -25,6 +25,14 @@ function getArtworkUrl(track, lastFmArtworkUrl = null) {
     return typeof artworkUrl === 'string' ? artworkUrl : null;
 } // returns atwork for track, first spotify, then apple music, ect. returns nothing if theres no valid artwork url. 
 
+function cleanMetadata(str) {
+    if (!str) return str;
+    //strips out extra data like "(2007 Stereo Mix)", "[Remaster]", or "- 2015 Remaster"
+    return str.replace(/\s*[\(\[].*?(remaster|mix|live|stereo|edition|deluxe|version).*?[\)\]]\s*/gi, '')
+              .replace(/\s*-\s*.*?(remaster|mix|live|edition|deluxe|version).*/gi, '')
+              .trim();
+}
+
 async function processSample(filePath, capturedAt) {
     console.log('\n================================');
     console.log('File:', path.basename(filePath));
@@ -48,19 +56,29 @@ async function processSample(filePath, capturedAt) {
         return validation;
     }
 
+    //clean metadata before last.fm
+    track.title = cleanMetadata(track.title);
+    track.album = cleanMetadata(track.album);
+
     console.log('Recognized:',`${track.artist} - ${track.title}`);
     console.log('Timecode:', track.timecode);
 
     const validation = validator.process(track, capturedAt);
 
     if (validation.accepted && validation.newTrack) {
+        //safely destructure with empty object fallback and extract duration
+        let { artworkUrl, albumName, duration } = (await lastfmArtwork.fetchLastFmArtwork(track.artist, track.title)) || {};
 
-        let { artworkUrl, albumName } = await lastfmArtwork.fetchLastFmArtwork(track.artist, track.title);
+        //convert last.fm's duration to a number. set to null if 0 or NaN as fallback
+        let parsedDuration = parseInt(duration, 10);
+        let validDuration = (parsedDuration > 0) ? parsedDuration : null;
+
         currentTrack = {
             artist: track.artist,
             title: track.title,
-            album: albumName ?? track.album ?? track.spotify?.album?.name ?? track.apple_music?.album ?? null,
+            album: cleanMetadata(albumName) ?? track.album ?? track.spotify?.album?.name ?? track.apple_music?.album ?? null,
             artworkUrl: getArtworkUrl(track, artworkUrl),
+            duration: validDuration ?? track.spotify?.duration_ms ?? track.apple_music?.durationInMillis ?? null, //add duration with fallbacks
             confirmedAt: capturedAt
         }; // update the current track for the dashboard
 
