@@ -79,7 +79,7 @@ async function processSample(filePath, capturedAt) {
             title: track.title,
             album: cleanMetadata(albumName) ?? track.album ?? track.spotify?.album?.name ?? track.apple_music?.album ?? null,
             artworkUrl: getArtworkUrl(track, artworkUrl),
-            duration: validDuration ?? track.spotify?.duration_ms ?? track.apple_music?.durationInMillis ?? null, //add duration with fallbacks
+            duration: track.spotify?.duration_ms ?? track.apple_music?.durationInMillis ?? validDuration ?? null, //add duration with fallbacks
             confirmedAt: capturedAt
         }; // update the current track for the dashboard
 
