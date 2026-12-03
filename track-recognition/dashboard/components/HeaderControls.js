@@ -1,5 +1,5 @@
 import { View } from 'react-native';
-import { Button, SegmentedButtons, Text } from 'react-native-paper';
+import { Button, Chip, SegmentedButtons, Text } from 'react-native-paper';
 
 export default function HeaderControls({
   isPolling,
@@ -9,6 +9,11 @@ export default function HeaderControls({
   activeTab,
   onTabChange,
   historyCount,
+  loggedIn,
+  username,
+  authLoading,
+  onLogin,
+  onLogout,
 }) {
   return (
     <>
@@ -23,6 +28,7 @@ export default function HeaderControls({
         style={{
           flexDirection: 'row',
           justifyContent: 'center',
+          alignItems: 'center',
           flexWrap: 'wrap',
           gap: 8,
           marginBottom: 16,
@@ -35,6 +41,31 @@ export default function HeaderControls({
         <Button mode="contained-tonal" compact onPress={onToggleTheme}>
           {isDarkMode ? 'Light Mode' : 'Dark Mode'}
         </Button>
+
+        {loggedIn ? (
+          <>
+            <Chip compact mode="outlined">
+              Last.fm: {username}
+            </Chip>
+            <Button
+              mode="outlined"
+              compact
+              disabled={authLoading}
+              onPress={onLogout}
+            >
+              Logout
+            </Button>
+          </>
+        ) : (
+          <Button
+            mode="contained"
+            compact
+            disabled={authLoading}
+            onPress={onLogin}
+          >
+            Login with Last.fm
+          </Button>
+        )}
       </View>
 
       <SegmentedButtons

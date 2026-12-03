@@ -23,6 +23,7 @@ import HistoryCard from './components/HistoryCard';
 import NowPlayingCard from './components/NowPlayingCard';
 import RecommendationsBar from './components/RecommendationsBar';
 import WaitingCard from './components/WaitingCard';
+import { useLastFmAuth } from './hooks/useLastFmAuth';
 import { useTrackPoller } from './hooks/useTrackPoller';
 
 export default function App() {
@@ -39,6 +40,10 @@ export default function App() {
     snackbarMessage,
     setSnackbarMessage,
   } = useTrackPoller();
+
+  const { loggedIn, username, authLoading, login, logout } = useLastFmAuth(
+    setSnackbarMessage
+  );
 
   const { width } = useWindowDimensions();
   const isDesktop = width >= 960;
@@ -126,6 +131,11 @@ export default function App() {
                 activeTab={activeTab}
                 onTabChange={setActiveTab}
                 historyCount={history.length}
+                loggedIn={loggedIn}
+                username={username}
+                authLoading={authLoading}
+                onLogin={login}
+                onLogout={logout}
               />
 
               {activeTab === 'nowPlaying' ? (

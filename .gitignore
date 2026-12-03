@@ -25,3 +25,6 @@ live_sample.wav
 
 #Dependencies
 node_modules
+
+#JSON STUFF
+track-recognition/last-fm/session.json
