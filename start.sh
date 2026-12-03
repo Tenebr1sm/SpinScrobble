@@ -13,7 +13,7 @@ for arg in "$@"; do
 done
 
 #catch ctrl+c to cleanly shut down all background processes at once
-trap "echo -e '\nShutting down SpinScrobble...'; kill 0; exit" SIGINT
+trap "echo -e '\nShutting down SpinScrobble...'; kill 0; exit" EXIT
 
 #start Node.js server in the background (by using &)
 if [ -d "track-recognition" ]; then
