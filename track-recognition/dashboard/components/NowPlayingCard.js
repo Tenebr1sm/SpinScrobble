@@ -140,7 +140,7 @@ export default function NowPlayingCard({
               }}
             >
               <Text variant="labelSmall">{formatTime(elapsedSeconds)}</Text>
-              <Text variant="labelSmall">~{formatTime(totalDuration)}</Text>
+              <Text variant="labelSmall">{formatTime(totalDuration)}</Text>
             </View>
           </View>
         </Card.Content>
