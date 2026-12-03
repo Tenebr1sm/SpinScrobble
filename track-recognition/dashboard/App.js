@@ -1,6 +1,14 @@
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { Linking, Platform, SafeAreaView, ScrollView, View } from 'react-native';
+import {
+  ImageBackground,
+  Linking,
+  Platform,
+  SafeAreaView,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import {
   MD3DarkTheme,
   MD3LightTheme,
@@ -9,6 +17,7 @@ import {
   Surface,
 } from 'react-native-paper';
 
+import EventsBox from './components/EventsBox';
 import HeaderControls from './components/HeaderControls';
 import HistoryCard from './components/HistoryCard';
 import NowPlayingCard from './components/NowPlayingCard';
@@ -30,6 +39,9 @@ export default function App() {
     snackbarMessage,
     setSnackbarMessage,
   } = useTrackPoller();
+
+  const { width } = useWindowDimensions();
+  const isDesktop = width >= 960;
 
   const [activeTab, setActiveTab] = useState('nowPlaying');
   const [isDarkMode, setIsDarkMode] = useState(() => {
@@ -64,6 +76,7 @@ export default function App() {
   };
 
   const isWaitingScreen = !track || statusPhase === 'waiting';
+  const showDesktopSplit = isDesktop && activeTab === 'nowPlaying' && !isWaitingScreen;
 
   return (
     <PaperProvider
@@ -71,19 +84,40 @@ export default function App() {
       settings={{ icon: () => null }}
     >
       <Surface style={{ flex: 1 }}>
+        {/* Dynamic Blurred Album Cover Background */}
+        {track?.artworkUrl && !isWaitingScreen ? (
+          <ImageBackground
+            source={{ uri: track.artworkUrl }}
+            blurRadius={70}
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              opacity: isDarkMode ? 0.22 : 0.14,
+            }}
+          />
+        ) : null}
+
         <SafeAreaView style={{ flex: 1 }}>
           <StatusBar style={isDarkMode ? 'light' : 'dark'} />
 
-          {/* Outer ScrollView keeps content centered when short, and scrollable when tall */}
           <ScrollView
             contentContainerStyle={{
               flexGrow: 1,
               justifyContent: 'center',
-              paddingVertical: 28,
+              paddingVertical: 24,
               paddingHorizontal: 20,
             }}
           >
-            <View style={{ width: '100%', maxWidth: 560, alignSelf: 'center' }}>
+            <View
+              style={{
+                width: '100%',
+                maxWidth: showDesktopSplit ? 1080 : 560,
+                alignSelf: 'center',
+              }}
+            >
               <HeaderControls
                 isPolling={isPolling}
                 onTogglePolling={togglePolling}
@@ -96,14 +130,35 @@ export default function App() {
 
               {activeTab === 'nowPlaying' ? (
                 !isWaitingScreen ? (
-                  <View>
-                    <NowPlayingCard
-                      track={track}
-                      isNewSongBannerVisible={statusPhase === 'detected'}
-                      onOpenDiscogs={openDiscogsRelease}
-                      onOpenLastFm={openLastFmTrack}
-                    />
-                    <RecommendationsBar track={track} />
+                  <View
+                    style={{
+                      flexDirection: isDesktop ? 'row' : 'column',
+                      alignItems: 'flex-start',
+                      gap: 24,
+                    }}
+                  >
+                    {/* Left Column: Now Playing Card */}
+                    <View style={{ width: isDesktop ? 440 : '100%' }}>
+                      <NowPlayingCard
+                        track={track}
+                        isNewSongBannerVisible={statusPhase === 'detected'}
+                        onOpenDiscogs={openDiscogsRelease}
+                        onOpenLastFm={openLastFmTrack}
+                      />
+                    </View>
+
+                    {/* Right Column on Desktop (or Stacked Below on Mobile) */}
+                    <View
+                      style={{
+                        flex: isDesktop ? 1 : 0,
+                        minWidth: isDesktop ? 0 : undefined,
+                        width: isDesktop ? undefined : '100%',
+                        gap: 20,
+                      }}
+                    >
+                      <RecommendationsBar track={track} />
+                      <EventsBox track={track} />
+                    </View>
                   </View>
                 ) : (
                   <WaitingCard
