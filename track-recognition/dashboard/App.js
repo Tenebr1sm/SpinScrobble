@@ -20,6 +20,7 @@ import {
 import EventsBox from './components/EventsBox';
 import HeaderControls from './components/HeaderControls';
 import HistoryCard from './components/HistoryCard';
+import LastFmAuthBar from './components/LastFmAuthBar';
 import NowPlayingCard from './components/NowPlayingCard';
 import RecommendationsBar from './components/RecommendationsBar';
 import WaitingCard from './components/WaitingCard';
@@ -110,12 +111,41 @@ export default function App() {
 
           <ScrollView
             contentContainerStyle={{
+              position: 'relative',
               flexGrow: 1,
               justifyContent: 'center',
               paddingVertical: 24,
               paddingHorizontal: 20,
             }}
           >
+            {/* Top-Right Last.fm Account Bar */}
+            <View
+              style={
+                isDesktop
+                  ? {
+                      position: 'absolute',
+                      top: 16,
+                      right: 24,
+                      zIndex: 20,
+                    }
+                  : {
+                      width: '100%',
+                      maxWidth: 560,
+                      alignSelf: 'center',
+                      alignItems: 'flex-end',
+                      marginBottom: 8,
+                    }
+              }
+            >
+              <LastFmAuthBar
+                loggedIn={loggedIn}
+                username={username}
+                authLoading={authLoading}
+                onLogin={login}
+                onLogout={logout}
+              />
+            </View>
+
             <View
               style={{
                 width: '100%',
@@ -131,11 +161,6 @@ export default function App() {
                 activeTab={activeTab}
                 onTabChange={setActiveTab}
                 historyCount={history.length}
-                loggedIn={loggedIn}
-                username={username}
-                authLoading={authLoading}
-                onLogin={login}
-                onLogout={logout}
               />
 
               {activeTab === 'nowPlaying' ? (
