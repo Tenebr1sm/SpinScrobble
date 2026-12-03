@@ -3,11 +3,13 @@ const express = require('express');
 const axios = require('axios');
 
 const lastfmAuth = require('./last-fm/auth');
+const { getSession, setSession, clearSession } = require('./last-fm/session-store');
 const lastfmArtwork = require('./last-fm/fetchLastFmArtwork');
 const { processSample, getCurrentTrack } = require('./sample-processor');
 
 const app = express();
 const port = 3000;
+const DASHBOARD_URL = process.env.DASHBOARD_URL || 'http://localhost:8081';
 
 // Track hardware state so lifting the needle clears the dashboard
 let turntableState = 'NEEDLE_LIFTED';
@@ -59,7 +61,30 @@ app.use((req, res, next) => {
 //   return null;
 // }
 
-// Route to get the current track for the dashboard
+// Helper to call Last.fm track.getSimilar
+async function querySimilarTracks(artist, track, apiKey) {
+  const res = await axios.get('https://ws.audioscrobbler.com/2.0/', {
+    params: {
+      method: 'track.getSimilar',
+      artist,
+      track,
+      api_key: apiKey,
+      autocorrect: 1,
+      limit: 8,
+      format: 'json',
+    },
+  });
+
+  if (res.data?.error) {
+    console.error(`[LAST.FM ERROR ${res.data.error}]: ${res.data.message}`);
+    return [];
+  }
+
+  const list = res.data?.similartracks?.track;
+  return Array.isArray(list) ? list : [];
+}
+
+// Route to get the current track and hardware state for the dashboard
 app.get('/api/current-track', (req, res) => {
   const activeTrack = isTrackClearedByLift ? null : getCurrentTrack();
   res.json({
@@ -90,24 +115,101 @@ app.get('/api/recommendations', async (req, res) => {
   }
 
   try {
-    const similarRes = await axios.get('https://ws.audioscrobbler.com/2.0/', {
-      params: {
-        method: 'track.getsimilar',
-        artist,
-        track,
-        api_key: apiKey,
-        autocorrect: 1,
-        limit: 8,
-        format: 'json',
-      },
-    });
+    // 1. Try track.getSimilar with the exact artist & track from AudD
+    let rawTracks = await querySimilarTracks(artist, track, apiKey);
 
-    let rawTracks = similarRes.data?.similartracks?.track || [];
+    // 2. Strip "(feat. ...)" / "[...]" noise or resolve Last.fm's canonical title via track.search
+    if (rawTracks.length === 0) {
+      const strippedTrack = track
+        .replace(/\s*[\(\[][^)\]]*[\)\]]/g, '')
+        .trim();
 
+      if (strippedTrack && strippedTrack.toLowerCase() !== track.toLowerCase()) {
+        rawTracks = await querySimilarTracks(artist, strippedTrack, apiKey);
+      }
+    }
+
+    if (rawTracks.length === 0) {
+      const searchRes = await axios.get('https://ws.audioscrobbler.com/2.0/', {
+        params: {
+          method: 'track.search',
+          artist,
+          track,
+          api_key: apiKey,
+          limit: 5,
+          format: 'json',
+        },
+      });
+
+      const candidates = searchRes.data?.results?.trackmatches?.track || [];
+      for (const candidate of candidates) {
+        if (candidate?.name && candidate.name.toLowerCase() !== track.toLowerCase()) {
+          rawTracks = await querySimilarTracks(
+            candidate.artist || artist,
+            candidate.name,
+            apiKey
+          );
+          if (rawTracks.length > 0) break;
+        }
+      }
+    }
+
+    // 3. Fallback to artist.getSimilar and fetch the #1 top track from each similar artist
+    if (rawTracks.length === 0) {
+      const simArtistsRes = await axios.get('https://ws.audioscrobbler.com/2.0/', {
+        params: {
+          method: 'artist.getSimilar',
+          artist,
+          api_key: apiKey,
+          autocorrect: 1,
+          limit: 8,
+          format: 'json',
+        },
+      });
+
+      const similarArtists = simArtistsRes.data?.similarartists?.artist || [];
+      if (Array.isArray(similarArtists) && similarArtists.length > 0) {
+        const artistTopTracks = await Promise.all(
+          similarArtists.slice(0, 8).map(async (simArtist) => {
+            try {
+              const artistTopRes = await axios.get(
+                'https://ws.audioscrobbler.com/2.0/',
+                {
+                  params: {
+                    method: 'artist.getTopTracks',
+                    artist: simArtist.name,
+                    api_key: apiKey,
+                    autocorrect: 1,
+                    limit: 1,
+                    format: 'json',
+                  },
+                  timeout: 4000,
+                }
+              );
+              const topTrack = artistTopRes.data?.toptracks?.track?.[0];
+              if (!topTrack) return null;
+
+              return {
+                name: topTrack.name,
+                artist: { name: simArtist.name },
+                url: topTrack.url,
+                match: simArtist.match,
+              };
+            } catch {
+              return null;
+            }
+          })
+        );
+
+        rawTracks = artistTopTracks.filter(Boolean);
+      }
+    }
+
+    // 4. Final fallback: same artist's top tracks
     if (rawTracks.length === 0) {
       const topRes = await axios.get('https://ws.audioscrobbler.com/2.0/', {
         params: {
-          method: 'artist.gettoptracks',
+          method: 'artist.getTopTracks',
           artist,
           api_key: apiKey,
           autocorrect: 1,
@@ -122,6 +224,7 @@ app.get('/api/recommendations', async (req, res) => {
       );
     }
 
+    // 5. Enrich the 8 recommended tracks with Last.fm album cover art
     const recommendations = await Promise.all(
       rawTracks.slice(0, 8).map(async (item) => {
         const recTitle = item.name;
@@ -145,12 +248,25 @@ app.get('/api/recommendations', async (req, res) => {
   }
 });
 
+// Check active Last.fm login status for the dashboard
+app.get('/api/auth/status', (req, res) => {
+  const { loggedIn, username } = getSession();
+  res.json({ loggedIn, username });
+});
+
+// Disconnect the active Last.fm account
+app.post('/api/auth/logout', (req, res) => {
+  clearSession();
+  console.log('[AUTH] Logged out of Last.fm.');
+  res.json({ loggedIn: false, username: null });
+});
+
 // Route 1: Send the user to the Last.fm login screen
 app.get('/login', (req, res) => {
   res.redirect(lastfmAuth.getLoginUrl());
 });
 
-// Route 2: Catch the redirect and the token from Last.fm
+// Route 2: Catch the redirect and token from Last.fm, save session, and return to dashboard
 app.get('/callback', async (req, res) => {
   const token = req.query.token;
 
@@ -160,15 +276,10 @@ app.get('/callback', async (req, res) => {
 
   try {
     const { sessionKey, username } = await lastfmAuth.getSessionKey(token);
+    setSession({ sessionKey, username });
+    console.log(`[AUTH] Logged in to Last.fm as ${username}`);
 
-    console.log('\n--- AUTHENTICATION SUCCESS ---');
-    console.log(`User: ${username}`);
-    console.log(`Session Key (sk): ${sessionKey}`);
-    console.log('Copy this Session Key into your .env file!\n');
-
-    res.send(
-      `Successfully authenticated as ${username}! You can close this tab and check your VS Code terminal.`
-    );
+    res.redirect(`${DASHBOARD_URL}/?auth=success`);
   } catch (err) {
     console.error(err);
     res.status(500).send('Failed to exchange token for session key.');

@@ -23,6 +23,7 @@ export default function HeaderControls({
         style={{
           flexDirection: 'row',
           justifyContent: 'center',
+          alignItems: 'center',
           flexWrap: 'wrap',
           gap: 8,
           marginBottom: 16,

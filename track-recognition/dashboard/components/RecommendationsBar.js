@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Linking, ScrollView, View } from 'react-native';
+import { Linking, Pressable, ScrollView, View } from 'react-native';
 import { ActivityIndicator, Card, Chip, Surface, Text } from 'react-native-paper';
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:3000';
@@ -49,7 +49,7 @@ export default function RecommendationsBar({ track }) {
   if (!track) return null;
 
   return (
-    <View style={{ marginTop: 18 }}>
+    <View>
       <Text
         variant="titleMedium"
         style={{ marginBottom: 10, fontWeight: 'bold', textAlign: 'left' }}
@@ -71,17 +71,15 @@ export default function RecommendationsBar({ track }) {
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={true}
-          contentContainerStyle={{ gap: 12, paddingBottom: 12 }}
+          contentContainerStyle={{ gap: 12, paddingVertical: 6, paddingHorizontal: 4 }}
         >
           {recommendations.map((rec, index) => {
             const cardKey = `${rec.artist}-${rec.title}-${index}`;
             const hasCover = Boolean(rec.artworkUrl) && !failedImages[cardKey];
 
             return (
-              <Card
+              <Pressable
                 key={cardKey}
-                mode="contained"
-                style={{ width: 165, padding: 8 }}
                 onPress={() => {
                   const targetUrl =
                     rec.url ||
@@ -90,57 +88,61 @@ export default function RecommendationsBar({ track }) {
                     )}/_/${encodeURIComponent(rec.title)}`;
                   Linking.openURL(targetUrl);
                 }}
+                style={({ pressed, hovered }) => ({
+                  transform: [
+                    { scale: pressed ? 0.96 : hovered ? 1.03 : 1 },
+                  ],
+                })}
               >
-                {hasCover ? (
-                  <Card.Cover
-                    source={{ uri: rec.artworkUrl }}
-                    onError={() =>
-                      setFailedImages((prev) => ({ ...prev, [cardKey]: true }))
-                    }
-                    resizeMode="contain"
-                    style={{
-                      height: 130,
-                      width: 130,
-                      alignSelf: 'center',
-                      backgroundColor: 'transparent',
-                    }}
-                  />
-                ) : (
-                  <Surface
-                    elevation={1}
-                    style={{
-                      height: 130,
-                      width: 130,
-                      alignSelf: 'center',
-                      justifyContent: 'center',
-                      alignItems: 'center',
-                      borderRadius: 8,
-                    }}
-                  >
-                    <Text variant="labelSmall">No Cover</Text>
-                  </Surface>
-                )}
+                <Card mode="contained" style={{ width: 165, padding: 8 }}>
+                  {hasCover ? (
+                    <Card.Cover
+                      source={{ uri: rec.artworkUrl }}
+                      onError={() =>
+                        setFailedImages((prev) => ({ ...prev, [cardKey]: true }))
+                      }
+                      resizeMode="contain"
+                      style={{
+                        height: 130,
+                        width: 130,
+                        alignSelf: 'center',
+                        backgroundColor: 'transparent',
+                      }}
+                    />
+                  ) : (
+                    <Surface
+                      elevation={1}
+                      style={{
+                        height: 130,
+                        width: 130,
+                        alignSelf: 'center',
+                        justifyContent: 'center',
+                        alignItems: 'center',
+                        borderRadius: 8,
+                      }}
+                    >
+                      <Text variant="labelSmall">No Cover</Text>
+                    </Surface>
+                  )}
 
-                <Card.Content style={{ paddingHorizontal: 4, paddingTop: 10 }}>
-                  <Text
-                    variant="labelLarge"
-                    numberOfLines={1}
-                    style={{ fontWeight: 'bold', textAlign: 'center' }}
-                  >
-                    {rec.title}
-                  </Text>
-                  <Text
-                    variant="bodySmall"
-                    numberOfLines={1}
-                    style={{ marginTop: 2, textAlign: 'center' }}
-                  >
-                    {rec.artist}
-                  </Text>
-
-                  <View style={{ marginTop: 8, alignSelf: 'center' }}>
-                  </View>
-                </Card.Content>
-              </Card>
+                  <Card.Content style={{ paddingHorizontal: 4, paddingTop: 10 }}>
+                    <Text
+                      variant="labelLarge"
+                      numberOfLines={1}
+                      style={{ fontWeight: 'bold', textAlign: 'center' }}
+                    >
+                      {rec.title}
+                    </Text>
+                    <Text
+                      variant="bodySmall"
+                      numberOfLines={1}
+                      style={{ marginTop: 2, textAlign: 'center' }}
+                    >
+                      {rec.artist}
+                    </Text>
+                  </Card.Content>
+                </Card>
+              </Pressable>
             );
           })}
         </ScrollView>
