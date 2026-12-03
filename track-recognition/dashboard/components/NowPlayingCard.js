@@ -20,9 +20,16 @@ export default function NowPlayingCard({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
+  // Intercept the raw duration from the backend
+  const rawDuration = track?.duration ? Number(track.duration) : 0;
+  
+  // If the number is massive (over 10,000), it is definitely in milliseconds.
+  // Divide by 1000 to convert to seconds. Otherwise, leave it as is.
+  const durationInSeconds = rawDuration > 10000 ? Math.floor(rawDuration / 1000) : rawDuration;
+
   const totalDuration =
-    track?.duration && Number(track.duration) > 0
-      ? Number(track.duration)
+    durationInSeconds > 0
+      ? durationInSeconds
       : DEFAULT_DURATION_SECONDS;
 
   useEffect(() => {
