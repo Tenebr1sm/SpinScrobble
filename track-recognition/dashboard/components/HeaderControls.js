@@ -30,7 +30,7 @@ export default function HeaderControls({
         }}
       >
         <Button mode="contained-tonal" compact onPress={onTogglePolling}>
-          {isPolling ? 'Polling: Live' : 'Polling: Paused'}
+          {isPolling ? 'Listening' : 'Listening Paused'}
         </Button>
 
         <Button mode="contained-tonal" compact onPress={onToggleTheme}>
