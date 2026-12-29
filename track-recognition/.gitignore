@@ -6,3 +6,6 @@ node_modules/
 
 #Samples
 samples/
+
+#Local user album overrides
+preferred-albums.json

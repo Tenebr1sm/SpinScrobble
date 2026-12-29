@@ -8,8 +8,16 @@ const MAX_CACHE_ENTRIES = 200;
 const COMPILATION_REGEX =
   /\b(collection|greatest\s+hits|best\s+of|very\s+best|anthology|essentials?|ultimate|box\s*set|retrospective|compilation|sampler|definitive|sony\s+jazz|jazz\s+trios?|music\s+trios?|number\s+ones?|#1\s*'?s|gold\s+collection|platinum\s+collection|singles\s+collection|now\s+that'?s\s+what\s+i\s+call|classic\s+hits|greatest\s+songs|complete\s+recordings?|various\s+artists)\b/i;
 
+// Twofer / double-album reissue bundles like "Fandangos in Space / Dancing on a Cold Wind"
+const TWOFER_REGEX = /\s+\/\s+/;
+
 const mbCache = new Map();
 const itunesCache = new Map();
+const coverArtCache = new Map();
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function getCached(cache, key) {
   const entry = cache.get(key);
@@ -32,6 +40,15 @@ function setCached(cache, key, value) {
 function isLikelyCompilation(albumName) {
   if (!albumName || typeof albumName !== 'string') return false;
   return COMPILATION_REGEX.test(albumName);
+}
+
+function isLikelyTwofer(albumName) {
+  if (!albumName || typeof albumName !== 'string') return false;
+  return TWOFER_REGEX.test(albumName);
+}
+
+function isDeprioritizedAlbum(albumName) {
+  return isLikelyCompilation(albumName) || isLikelyTwofer(albumName);
 }
 
 function normalizeYearDate(dateStr) {
@@ -63,8 +80,48 @@ function isSameTitle(titleA, titleB) {
   return normA === normB;
 }
 
-function pickBestMusicBrainzRelease(recordings, targetArtist, targetTitle) {
-  if (!Array.isArray(recordings) || recordings.length === 0) return null;
+function sortReleaseCandidates(candidates) {
+  return [...candidates].sort((a, b) => {
+    if (a.isCompilation !== b.isCompilation) return a.isCompilation ? 1 : -1;
+    if (a.isTwofer !== b.isTwofer) return a.isTwofer ? 1 : -1;
+    if (a.isLive !== b.isLive) return a.isLive ? 1 : -1;
+    if (a.isAlbum !== b.isAlbum) return a.isAlbum ? -1 : 1;
+    return compareDatesAsc(a.releaseDate, b.releaseDate);
+  });
+}
+
+function deduplicateReleaseCandidates(candidates) {
+  const byKey = new Map();
+
+  for (const cand of candidates) {
+    if (!cand?.album) continue;
+    const key = normalizeText(cand.album, false);
+    if (!key) continue;
+
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, { ...cand });
+      continue;
+    }
+
+    // Merge richer fields while keeping the earliest date and best artwork
+    if (!existing.artworkUrl && cand.artworkUrl) existing.artworkUrl = cand.artworkUrl;
+    if (!existing.releaseGroupId && cand.releaseGroupId) existing.releaseGroupId = cand.releaseGroupId;
+    if (cand.releaseDate && compareDatesAsc(cand.releaseDate, existing.releaseDate) < 0) {
+      existing.releaseDate = cand.releaseDate;
+    }
+    if (!cand.isCompilation) existing.isCompilation = false;
+    if (!cand.isTwofer) existing.isTwofer = false;
+    if (!cand.isLive) existing.isLive = false;
+    if (cand.isAlbum) existing.isAlbum = true;
+    if (!existing.duration && cand.duration) existing.duration = cand.duration;
+  }
+
+  return sortReleaseCandidates(Array.from(byKey.values()));
+}
+
+function extractMusicBrainzCandidates(recordings, targetArtist, targetTitle) {
+  if (!Array.isArray(recordings) || recordings.length === 0) return [];
 
   const candidates = [];
 
@@ -93,42 +150,54 @@ function pickBestMusicBrainzRelease(recordings, targetArtist, targetTitle) {
       const isCompilation =
         secondaryTypes.some((t) => /compilation|dj-mix|mixtape|soundtrack/i.test(t)) ||
         isLikelyCompilation(albumTitle);
-
+      const isTwofer = isLikelyTwofer(albumTitle);
       const isLive = secondaryTypes.some((t) => /^live$/i.test(t));
       const isAlbum = !primaryType || /^album$/i.test(primaryType);
-      const releaseDate = normalizeYearDate(rel.date || rg['first-release-date'] || rec['first-release-date']);
+      const releaseDate = normalizeYearDate(
+        rel.date || rg['first-release-date'] || rec['first-release-date']
+      );
 
       candidates.push({
         recordingId: rec.id,
+        releaseGroupId: rg.id || null,
         album: albumTitle,
         releaseDate,
         duration,
+        artworkUrl: null,
         isCompilation,
+        isTwofer,
         isLive,
         isAlbum,
+        source: 'musicbrainz',
       });
     }
   }
 
-  if (candidates.length === 0) {
-    const fallbackRec = recordings[0];
-    return {
-      recordingId: fallbackRec.id || null,
-      album: null,
-      releaseDate: normalizeYearDate(fallbackRec['first-release-date']),
-      duration: Number(fallbackRec.length) > 0 ? Number(fallbackRec.length) : null,
-      isCompilation: false,
-    };
+  return deduplicateReleaseCandidates(candidates);
+}
+
+async function queryMusicBrainzRecordings(query, attempt = 0) {
+  try {
+    const res = await axios.get('https://musicbrainz.org/ws/2/recording/', {
+      params: {
+        query,
+        fmt: 'json',
+        limit: 10,
+      },
+      headers: { 'User-Agent': MB_USER_AGENT },
+      timeout: 4500,
+    });
+
+    return Array.isArray(res.data?.recordings) ? res.data.recordings : [];
+  } catch (err) {
+    const status = err.response?.status;
+    if (status === 503 && attempt === 0) {
+      await sleep(1200);
+      return queryMusicBrainzRecordings(query, 1);
+    }
+    console.warn(`[MusicBrainz] Lookup unavailable (${status || err.message})`);
+    return null;
   }
-
-  candidates.sort((a, b) => {
-    if (a.isCompilation !== b.isCompilation) return a.isCompilation ? 1 : -1;
-    if (a.isLive !== b.isLive) return a.isLive ? 1 : -1;
-    if (a.isAlbum !== b.isAlbum) return a.isAlbum ? -1 : 1;
-    return compareDatesAsc(a.releaseDate, b.releaseDate);
-  });
-
-  return candidates[0];
 }
 
 async function fetchMusicBrainzMetadata({ isrc, artist, title }) {
@@ -136,48 +205,85 @@ async function fetchMusicBrainzMetadata({ isrc, artist, title }) {
   const cached = getCached(mbCache, cacheKey);
   if (cached !== undefined) return cached;
 
-  const query = isrc
-    ? `isrc:${isrc}`
-    : `recording:"${(title || '').replace(/"/g, '')}" AND artist:"${(artist || '').replace(/"/g, '')}"`;
+  let recordings = null;
+  let candidates = [];
 
-  try {
-    const res = await axios.get('https://musicbrainz.org/ws/2/recording/', {
-      params: {
-        query,
-        fmt: 'json',
-        limit: 5,
-      },
-      headers: { 'User-Agent': MB_USER_AGENT },
-      timeout: 4000,
-    });
-
-    const recordings = Array.isArray(res.data?.recordings) ? res.data.recordings : [];
-    if (recordings.length === 0) {
-      setCached(mbCache, cacheKey, null);
-      return null;
+  if (isrc) {
+    recordings = await queryMusicBrainzRecordings(`isrc:${isrc}`);
+    if (recordings) {
+      candidates = extractMusicBrainzCandidates(recordings, artist, title);
     }
+  }
 
-    const best = pickBestMusicBrainzRelease(recordings, artist, title);
-    // Preserve AudD-shaped musicbrainz array so track-utils.js can match Recording ID / Release Group
-    const musicbrainz = recordings.map((rec) => ({
-      id: rec.id,
-      releases: Array.isArray(rec.releases) ? rec.releases : [],
-    }));
+  // Fallback to artist + title search if ISRC returned no clean studio album
+  const hasCleanStudioAlbum = candidates.some((c) => !c.isCompilation && !c.isTwofer && !c.isLive && c.isAlbum);
+  if (artist && title && (!recordings || !hasCleanStudioAlbum)) {
+    if (isrc) {
+      // Respect MusicBrainz 1 req/sec rate limit between back-to-back calls
+      await sleep(1100);
+    }
+    const safeTitle = title.replace(/"/g, '');
+    const safeArtist = artist.replace(/"/g, '');
+    const textRecordings = await queryMusicBrainzRecordings(
+      `recording:"${safeTitle}" AND artist:"${safeArtist}"`
+    );
+    if (textRecordings && textRecordings.length > 0) {
+      recordings = [...(recordings || []), ...textRecordings];
+      candidates = deduplicateReleaseCandidates([
+        ...candidates,
+        ...extractMusicBrainzCandidates(textRecordings, artist, title),
+      ]);
+    }
+  }
 
-    const result = {
-      musicbrainz,
-      album: best?.album || null,
-      releaseDate: best?.releaseDate || null,
-      duration: best?.duration || null,
-      isCompilation: Boolean(best?.isCompilation),
-    };
+  if (!recordings || recordings.length === 0) {
+    // Only cache negative results when MusicBrainz actually responded
+    if (recordings !== null) {
+      setCached(mbCache, cacheKey, null);
+    }
+    return null;
+  }
 
-    setCached(mbCache, cacheKey, result);
-    return result;
-  } catch (err) {
-    // MusicBrainz can return 503 when busy; do not cache transient errors for long
-    const status = err.response?.status;
-    console.warn(`[MusicBrainz] Lookup unavailable (${status || err.message})`);
+  const best = candidates[0] || null;
+  const fallbackRec = recordings[0];
+  const musicbrainz = recordings.map((rec) => ({
+    id: rec.id,
+    releases: Array.isArray(rec.releases) ? rec.releases : [],
+  }));
+
+  const result = {
+    musicbrainz,
+    album: best?.album || null,
+    releaseDate: best?.releaseDate || normalizeYearDate(fallbackRec['first-release-date']),
+    releaseGroupId: best?.releaseGroupId || null,
+    duration: best?.duration || (Number(fallbackRec.length) > 0 ? Number(fallbackRec.length) : null),
+    isCompilation: Boolean(best?.isCompilation),
+    isTwofer: Boolean(best?.isTwofer),
+    releases: candidates.slice(0, 8),
+  };
+
+  setCached(mbCache, cacheKey, result);
+  return result;
+}
+
+async function fetchCoverArtArchiveUrl(releaseGroupId) {
+  if (!releaseGroupId) return null;
+
+  const cached = getCached(coverArtCache, releaseGroupId);
+  if (cached !== undefined) return cached;
+
+  const url = `https://coverartarchive.org/release-group/${encodeURIComponent(releaseGroupId)}/front-500`;
+  try {
+    const res = await axios.head(url, {
+      timeout: 4000,
+      maxRedirects: 5,
+      validateStatus: (status) => status >= 200 && status < 400,
+    });
+    const finalUrl = res.request?.res?.responseUrl || url;
+    setCached(coverArtCache, releaseGroupId, finalUrl);
+    return finalUrl;
+  } catch {
+    setCached(coverArtCache, releaseGroupId, null);
     return null;
   }
 }
@@ -214,6 +320,10 @@ async function fetchItunesMetadata({ artist, title }) {
           duration: Number(item.trackTimeMillis) > 0 ? Number(item.trackTimeMillis) : null,
           artworkUrl,
           isCompilation: isLikelyCompilation(album),
+          isTwofer: isLikelyTwofer(album),
+          isLive: /\blive\b/i.test(album || ''),
+          isAlbum: true,
+          source: 'itunes',
         };
       });
 
@@ -222,12 +332,8 @@ async function fetchItunesMetadata({ artist, title }) {
       return null;
     }
 
-    matching.sort((a, b) => {
-      if (a.isCompilation !== b.isCompilation) return a.isCompilation ? 1 : -1;
-      return compareDatesAsc(a.releaseDate, b.releaseDate);
-    });
-
-    const best = matching[0];
+    const sorted = deduplicateReleaseCandidates(matching);
+    const best = { ...sorted[0], releases: sorted.slice(0, 6) };
     setCached(itunesCache, cacheKey, best);
     return best;
   } catch (err) {
@@ -236,40 +342,118 @@ async function fetchItunesMetadata({ artist, title }) {
   }
 }
 
-function chooseAlbumAndArtwork({ shazamAlbum, shazamArtwork, lastFm, musicBrainz, itunes }) {
-  const candidates = [
-    { source: 'musicbrainz', album: musicBrainz?.album, artwork: null, isComp: Boolean(musicBrainz?.isCompilation) },
-    { source: 'itunes', album: itunes?.album, artwork: itunes?.artworkUrl, isComp: Boolean(itunes?.isCompilation) },
-    { source: 'lastfm', album: lastFm?.albumName, artwork: lastFm?.artworkUrl, isComp: isLikelyCompilation(lastFm?.albumName) },
-    { source: 'shazam', album: shazamAlbum, artwork: shazamArtwork, isComp: isLikelyCompilation(shazamAlbum) },
-  ].filter((c) => Boolean(c.album));
+function chooseAlbumAndArtwork({ shazamAlbum, shazamArtwork, lastFm, musicBrainz, itunes, preferred }) {
+  const rawCandidates = [];
 
-  const studioCandidate = candidates.find((c) => !c.isComp);
-  const winning = studioCandidate || candidates[0] || null;
+  if (Array.isArray(musicBrainz?.releases)) {
+    rawCandidates.push(...musicBrainz.releases);
+  } else if (musicBrainz?.album) {
+    rawCandidates.push({
+      album: musicBrainz.album,
+      releaseDate: musicBrainz.releaseDate || null,
+      releaseGroupId: musicBrainz.releaseGroupId || null,
+      artworkUrl: null,
+      isCompilation: Boolean(musicBrainz.isCompilation),
+      isTwofer: Boolean(musicBrainz.isTwofer),
+      isLive: false,
+      isAlbum: true,
+      source: 'musicbrainz',
+    });
+  }
 
-  let artworkUrl = winning?.artwork || null;
-  if (!artworkUrl) {
-    const cleanArtCandidates = [
-      itunes && !itunes.isCompilation ? itunes.artworkUrl : null,
-      lastFm && !isLikelyCompilation(lastFm.albumName) ? lastFm.artworkUrl : null,
-      !isLikelyCompilation(shazamAlbum) ? shazamArtwork : null,
-      itunes?.artworkUrl,
-      lastFm?.artworkUrl,
-      shazamArtwork,
-    ];
-    artworkUrl = cleanArtCandidates.find((url) => typeof url === 'string' && url.length > 0) || null;
+  if (Array.isArray(itunes?.releases)) {
+    rawCandidates.push(...itunes.releases);
+  } else if (itunes?.album) {
+    rawCandidates.push({
+      album: itunes.album,
+      releaseDate: itunes.releaseDate || null,
+      artworkUrl: itunes.artworkUrl || null,
+      isCompilation: Boolean(itunes.isCompilation),
+      isTwofer: Boolean(itunes.isTwofer),
+      isLive: false,
+      isAlbum: true,
+      source: 'itunes',
+    });
+  }
+
+  if (lastFm?.albumName) {
+    rawCandidates.push({
+      album: lastFm.albumName,
+      releaseDate: null,
+      artworkUrl: lastFm.artworkUrl || null,
+      isCompilation: isLikelyCompilation(lastFm.albumName),
+      isTwofer: isLikelyTwofer(lastFm.albumName),
+      isLive: /\blive\b/i.test(lastFm.albumName),
+      isAlbum: true,
+      source: 'lastfm',
+    });
+  }
+
+  if (shazamAlbum) {
+    rawCandidates.push({
+      album: shazamAlbum,
+      releaseDate: null,
+      artworkUrl: shazamArtwork || null,
+      isCompilation: isLikelyCompilation(shazamAlbum),
+      isTwofer: isLikelyTwofer(shazamAlbum),
+      isLive: /\blive\b/i.test(shazamAlbum),
+      isAlbum: true,
+      source: 'shazam',
+    });
+  }
+
+  const albumOptions = deduplicateReleaseCandidates(rawCandidates).slice(0, 8);
+
+  if (preferred?.album) {
+    const matchedOpt = albumOptions.find(
+      (opt) => normalizeText(opt.album, false) === normalizeText(preferred.album, false)
+    );
+    return {
+      album: preferred.album,
+      releaseDate: preferred.releaseDate || matchedOpt?.releaseDate || null,
+      releaseGroupId: matchedOpt?.releaseGroupId || null,
+      artworkUrl: preferred.artworkUrl || matchedOpt?.artworkUrl || null,
+      duration: preferred.duration || matchedOpt?.duration || null,
+      source: 'preferred',
+      isCustomPreference: true,
+      albumOptions,
+    };
+  }
+
+  const winning = albumOptions[0] || null;
+  let artworkUrl = winning?.artworkUrl || null;
+
+  // If the winning album doesn't have matching artwork yet, only borrow from
+  // non-compilation, non-twofer fallbacks (leave null so caller can query
+  // Last.fm album.getInfo / Cover Art Archive for the winning original album!).
+  const winningIsClean = winning && !winning.isCompilation && !winning.isTwofer;
+  if (!artworkUrl && !winningIsClean) {
+    artworkUrl =
+      albumOptions.find((opt) => opt.artworkUrl)?.artworkUrl ||
+      shazamArtwork ||
+      lastFm?.artworkUrl ||
+      null;
   }
 
   return {
     album: winning?.album || null,
+    releaseDate: winning?.releaseDate || null,
+    releaseGroupId: winning?.releaseGroupId || null,
     artworkUrl,
+    duration: winning?.duration || null,
+    source: winning?.source || null,
+    isCustomPreference: false,
+    albumOptions,
   };
 }
 
 module.exports = {
   isLikelyCompilation,
+  isLikelyTwofer,
+  isDeprioritizedAlbum,
   fetchMusicBrainzMetadata,
   fetchItunesMetadata,
+  fetchCoverArtArchiveUrl,
   chooseAlbumAndArtwork,
   normalizeYearDate,
 };

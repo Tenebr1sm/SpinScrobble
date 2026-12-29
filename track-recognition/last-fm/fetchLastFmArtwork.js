@@ -1,8 +1,47 @@
 //use commonJS to prevent crashes
 require('dotenv').config();
 const axios = require('axios');
-const { isLikelyCompilation } = require('../metadata-enricher');
+const { isDeprioritizedAlbum } = require('../metadata-enricher');
 const { normalizeText } = require('../track-utils');
+
+const DEFAULT_PLACEHOLDER_HASH = '2a96cbd8b46e442fc41c2b86b821562f';
+
+function extractBestCover(images) {
+  let artworkUrl =
+    images.find((img) => img.size === 'extralarge')?.['#text'] ||
+    images.find((img) => img.size === 'large')?.['#text'] ||
+    images.find((img) => img.size === 'medium')?.['#text'] ||
+    null;
+
+  if (artworkUrl && artworkUrl.includes(DEFAULT_PLACEHOLDER_HASH)) {
+    artworkUrl = null;
+  }
+  return artworkUrl;
+}
+
+async function fetchLastFmAlbumArtwork(artist, album, apiKey = process.env.LASTFM_API_KEY) {
+  if (!artist || !album || !apiKey) return null;
+
+  try {
+    const res = await axios.get('https://ws.audioscrobbler.com/2.0/', {
+      params: {
+        method: 'album.getInfo',
+        artist,
+        album,
+        api_key: apiKey,
+        autocorrect: 1,
+        format: 'json',
+      },
+      timeout: 4500,
+    });
+
+    const images = res.data?.album?.image || [];
+    return extractBestCover(images);
+  } catch (error) {
+    console.warn(`[Last.fm API] Album cover lookup failed for ${artist} - ${album}: ${error.message}`);
+    return null;
+  }
+}
 
 async function fetchLastFmArtwork(artist, track, apiKey = process.env.LASTFM_API_KEY) {
   try {
@@ -22,11 +61,11 @@ async function fetchLastFmArtwork(artist, track, apiKey = process.env.LASTFM_API
     const duration = infoRes.data?.track?.duration || null; 
     let images = infoRes.data?.track?.album?.image || [];
 
-    //check if the returned album is a compilation
-    const isCompilation = isLikelyCompilation(albumName);
+    //check if the returned album is a compilation or twofer bundle ("Album A / Album B")
+    const isCompilation = isDeprioritizedAlbum(albumName);
     const targetArtist = normalizeText(artist, false);
 
-    //if compilation, try to fetch the original album using track.search
+    //if compilation/twofer, try to fetch the original album using track.search
     if (isCompilation) {
         try {
             const searchRes = await axios.get('https://ws.audioscrobbler.com/2.0/', {
@@ -62,7 +101,7 @@ async function fetchLastFmArtwork(artist, track, apiKey = process.env.LASTFM_API
                  });
                  
                  const potentialAlbum = specificInfoRes.data?.track?.album?.title;
-                 if (potentialAlbum && !isLikelyCompilation(potentialAlbum)) {
+                 if (potentialAlbum && !isDeprioritizedAlbum(potentialAlbum)) {
                      albumName = potentialAlbum;
                      images = specificInfoRes.data?.track?.album?.image || [];
                      break; //found a non-compilation album!
@@ -75,18 +114,7 @@ async function fetchLastFmArtwork(artist, track, apiKey = process.env.LASTFM_API
         }
     }
 
-    //change to let to allow reassignment
-    let artworkUrl =
-      images.find((img) => img.size === 'extralarge')?.['#text'] ||
-      images.find((img) => img.size === 'large')?.['#text'] ||
-      images.find((img) => img.size === 'medium')?.['#text'] ||
-      null;
-
-    // Filter out Last.fm's default grey star placeholder image
-    //     having "&& !artworkUrl" always resulted in "No cover"
-    if (artworkUrl && artworkUrl.includes('2a96cbd8b46e442fc41c2b86b821562f')) {
-      artworkUrl = null;
-    }
+    const artworkUrl = extractBestCover(images);
     
     //always return object to prevent crashes
     return { artworkUrl, albumName, duration };
@@ -105,4 +133,4 @@ async function fetchLastFmArtwork(artist, track, apiKey = process.env.LASTFM_API
   }
 }
 
-module.exports = { fetchLastFmArtwork };
+module.exports = { fetchLastFmArtwork, fetchLastFmAlbumArtwork };

@@ -12,9 +12,9 @@ from datetime import datetime
 #--verbose flag to specify whether to show logging during script or not
 VERBOSE = "--verbose" in sys.argv
 
-# 16 chunks * 0.5 seconds = 8 second rolling window
+# 24 chunks * 0.5 seconds = 12 second rolling window (matches shazamio's WINDOW_SECONDS = 12)
 # Used to store in memory
-audio_buffer = collections.deque(maxlen=16)
+audio_buffer = collections.deque(maxlen=24)
 
 # Import functions from rms_detector.py
 from rms_detector import calculate_rms, rms_to_dbfs, get_raw_state
@@ -140,7 +140,7 @@ def audio_callback(indata, frames, time_info, status):
         print(f"RMS: {dbfs:6.2f} dBFS | State: {current_state:<15} (Raw: {raw_state}){state_change}")
 
     # If the state just officially flipped to playing, ship the buffer!
-    # Fire if music is playing, buffer is full, and 10 seconds have passed since the last API call
+    # Fire if music is playing, buffer has at least 8s (grows up to 12s), and cooldown elapsed
     if current_state == "TRACK_PLAYING" and len(audio_buffer) >= 16:
         current_time = time.time()
         if current_time - last_sample_time >= poll_interval and not is_sending_sample:
@@ -156,7 +156,7 @@ def process_and_send_sample(buffer_snapshot, sample_rate=44100):
         is_sending_sample = False
         return
 
-    # Stitch the 16 chunks into one continuous array
+    # Stitch the buffered chunks (8s-12s) into one continuous array
     full_audio = np.concatenate(buffer_snapshot)
     
     # Save it to a WAV file
@@ -211,7 +211,7 @@ def process_and_send_sample(buffer_snapshot, sample_rate=44100):
             else:
                 rate_limit_backoff = RATE_LIMIT_COOLDOWN
                 poll_interval = SEEK_INTERVAL
-                print(f"[{now_str}] [API Timer] Seeking match ({reason} | Match {matches}/3). Next request in {SEEK_INTERVAL}s.")
+                print(f"[{now_str}] [API Timer] Seeking match ({reason} | Match {matches}/2). Next request in {SEEK_INTERVAL}s.")
         else:
             poll_interval = ERROR_COOLDOWN
             print(f"[{datetime.now().strftime('%H:%M:%S')}] [API Timer] No validation result returned. Retrying in {ERROR_COOLDOWN:.0f}s.")

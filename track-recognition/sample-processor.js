@@ -5,14 +5,15 @@ const { scrobbleToFm } = require('./lastfm-client.js');
 const {
     fetchMusicBrainzMetadata,
     fetchItunesMetadata,
+    fetchCoverArtArchiveUrl,
     chooseAlbumAndArtwork,
     normalizeYearDate
 } = require('./metadata-enricher.js');
-
+const { getPreferredAlbum } = require('./album-preferences.js');
 const lastfmArtwork = require('./last-fm/fetchLastFmArtwork');
 
 const validator = new SongValidator({
-        requiredMatches: 3,
+        requiredMatches: 2,
         timecodeTolerance: 12
 });
 
@@ -108,20 +109,36 @@ async function processSample(filePath, capturedAt) {
         const parsedDuration = parseInt(duration, 10);
         const validDuration = (parsedDuration > 0) ? parsedDuration : null;
 
+        const preferred = getPreferredAlbum(track.artist, track.title);
         const chosen = chooseAlbumAndArtwork({
             shazamAlbum: track.album ?? track.apple_music?.albumName ?? track.apple_music?.album ?? null,
             shazamArtwork: getArtworkUrl(track, null),
             lastFm: { artworkUrl, albumName },
             musicBrainz,
-            itunes
+            itunes,
+            preferred
         });
 
+        let finalArtworkUrl = chosen.artworkUrl;
+        if (!finalArtworkUrl && chosen.album) {
+            // Try matching artwork specifically for the chosen original album
+            // before falling back to a compilation/twofer cover.
+            const [lfmAlbumArt, caaArt] = await Promise.all([
+                lastfmArtwork.fetchLastFmAlbumArtwork(track.artist, chosen.album),
+                fetchCoverArtArchiveUrl(chosen.releaseGroupId)
+            ]);
+            finalArtworkUrl = lfmAlbumArt || caaArt || getArtworkUrl(track, artworkUrl);
+        }
+
         currentTrack = {
-            artist: track.artist,
-            title: track.title,
+            artist: preferred?.preferredArtist || track.artist,
+            originalArtist: track.artist,
+            title: preferred?.preferredTitle || track.title,
+            originalTitle: track.title,
             album: cleanMetadata(chosen.album) ?? null,
-            artworkUrl: chosen.artworkUrl ?? getArtworkUrl(track, artworkUrl),
+            artworkUrl: finalArtworkUrl ?? null,
             duration:
+                chosen.duration ??
                 musicBrainz?.duration ??
                 itunes?.duration ??
                 track.spotify?.duration_ms ??
@@ -129,10 +146,24 @@ async function processSample(filePath, capturedAt) {
                 validDuration ??
                 null,
             releaseDate:
+                chosen.releaseDate ??
                 musicBrainz?.releaseDate ??
                 itunes?.releaseDate ??
                 normalizeYearDate(track.release_date) ??
                 null,
+            albumOptions: (chosen.albumOptions || []).map((opt) => ({
+                album: cleanMetadata(opt.album) || opt.album,
+                releaseDate: opt.releaseDate || null,
+                releaseGroupId: opt.releaseGroupId || null,
+                artworkUrl: opt.artworkUrl || null,
+                duration: opt.duration || null,
+                isCompilation: Boolean(opt.isCompilation),
+                isTwofer: Boolean(opt.isTwofer),
+                source: opt.source || null
+            })),
+            isCustomAlbum: Boolean(preferred?.album),
+            isCustomArtist: Boolean(preferred?.preferredArtist),
+            isCustomTitle: Boolean(preferred?.preferredTitle),
             confirmedAt: capturedAt
         }; // update the current track for the dashboard
 
@@ -171,4 +202,48 @@ function getCurrentTrack() {
 } // keeps track of the last confirmed track
 // so that the dashboard can display it.
 
-module.exports = { processSample, getCurrentTrack };
+function updateCurrentTrackAlbum({
+    artist,
+    title,
+    album,
+    preferredArtist,
+    preferredTitle,
+    releaseDate,
+    artworkUrl,
+    duration,
+    isCustomAlbum,
+    isCustomArtist,
+    isCustomTitle,
+}) {
+    if (!currentTrack) return null;
+    const baseArtist = (currentTrack.originalArtist || currentTrack.artist).toLowerCase();
+    const baseTitle = (currentTrack.originalTitle || currentTrack.title).toLowerCase();
+    const targetArtist = (artist || '').toLowerCase();
+    const targetTitle = (title || '').toLowerCase();
+    const matchesCurrent =
+        (baseArtist === targetArtist || currentTrack.artist.toLowerCase() === targetArtist) &&
+        (baseTitle === targetTitle || currentTrack.title.toLowerCase() === targetTitle);
+
+    if (!matchesCurrent) {
+        return currentTrack;
+    }
+
+    currentTrack = {
+        ...currentTrack,
+        originalArtist: currentTrack.originalArtist || currentTrack.artist,
+        originalTitle: currentTrack.originalTitle || currentTrack.title,
+        artist: preferredArtist !== undefined ? preferredArtist : currentTrack.artist,
+        title: preferredTitle !== undefined ? preferredTitle : currentTrack.title,
+        album: album !== undefined ? (album ? cleanMetadata(album) ?? album : null) : currentTrack.album,
+        releaseDate: releaseDate !== undefined && releaseDate !== null ? releaseDate : currentTrack.releaseDate ?? null,
+        artworkUrl: artworkUrl !== undefined ? artworkUrl : currentTrack.artworkUrl,
+        duration: duration !== undefined && duration !== null ? duration : currentTrack.duration ?? null,
+        isCustomAlbum: isCustomAlbum !== undefined ? isCustomAlbum : currentTrack.isCustomAlbum,
+        isCustomArtist: isCustomArtist !== undefined ? isCustomArtist : currentTrack.isCustomArtist,
+        isCustomTitle: isCustomTitle !== undefined ? isCustomTitle : currentTrack.isCustomTitle,
+        updatedAt: Date.now(),
+    };
+    return currentTrack;
+}
+
+module.exports = { processSample, getCurrentTrack, updateCurrentTrackAlbum };
