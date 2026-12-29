@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Linking, Platform } from 'react-native';
-
-const API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:3000';
+import { API_URL } from '../config';
 
 export function useLastFmAuth(onNotify) {
   const [loggedIn, setLoggedIn] = useState(false);
   const [username, setUsername] = useState(null);
+  const [configured, setConfigured] = useState(true);
   const [authLoading, setAuthLoading] = useState(true);
 
   const fetchAuthStatus = useCallback(async () => {
@@ -15,6 +15,7 @@ export function useLastFmAuth(onNotify) {
       const data = await response.json();
       setLoggedIn(Boolean(data.loggedIn));
       setUsername(data.username || null);
+      setConfigured(data.configured !== false);
     } catch {
       // Backend offline; keep current state
     } finally {
@@ -67,6 +68,7 @@ export function useLastFmAuth(onNotify) {
   return {
     loggedIn,
     username,
+    configured,
     authLoading,
     login,
     logout,

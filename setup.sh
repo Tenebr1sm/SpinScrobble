@@ -1,104 +1,141 @@
 #!/bin/bash
+set -e
 
-echo -e "Setting up SpinScrobble... \n"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
 
-#node install
-if [ -d "track-recognition" ]; then
-    cd track-recognition
+echo "========================================"
+echo "       Setting up SpinScrobble...       "
+echo "========================================"
+echo ""
 
-    echo -e "Installing node.js dependencies...\n"
+# Check prerequisites with friendly guidance
+MISSING=0
 
-    if [ -f "package.json" ]; then
-        npm install
-        echo "node dependencies installed"
-    else 
-        echo "package.json could not be found. skipping npm install :("
-    fi
-
-    cd ..
+if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+    echo "Error: Node.js (and npm) are required but not installed."
+    echo "  Install the LTS version from https://nodejs.org/"
+    MISSING=1
 fi
 
-#react + expo install
-if [ -d "track-recognition/dashboard" ]; then
-    cd track-recognition/dashboard
-
-    echo -e "Installing frontend react and expo dependencies...\n"
-
-    if [ -f "package.json" ]; then
-        npm install
-        echo "node dependencies installed"
-    else 
-        echo "package.json could not be found. skipping npm install :("
-    fi
-
-    cd ../..
+PYTHON_BIN=""
+if command -v python3 >/dev/null 2>&1; then
+    PYTHON_BIN="python3"
+elif command -v python >/dev/null 2>&1; then
+    PYTHON_BIN="python"
+else
+    echo "Error: Python 3 is required but not installed."
+    echo "  Install Python 3.10+ from https://www.python.org/downloads/"
+    MISSING=1
 fi
 
-#python venv setup
-echo -e "Setting up virtual environment...\n"
+if [ "$MISSING" -eq 1 ]; then
+    exit 1
+fi
 
+detect_local_ip() {
+    if command -v hostname >/dev/null 2>&1; then
+        IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+        if [ -n "$IP" ]; then
+            echo "$IP"
+            return
+        fi
+    fi
+
+    if command -v ipconfig >/dev/null 2>&1; then
+        for iface in en0 en1; do
+            IP=$(ipconfig getifaddr "$iface" 2>/dev/null || true)
+            if [ -n "$IP" ]; then
+                echo "$IP"
+                return
+            fi
+        done
+    fi
+
+    echo "localhost"
+}
+
+# Backend Node.js dependencies
+if [ -d "track-recognition" ] && [ -f "track-recognition/package.json" ]; then
+    echo "Installing backend dependencies..."
+    (cd track-recognition && npm install)
+else
+    echo "Warning: track-recognition/package.json not found, skipping backend install."
+fi
+
+# Dashboard React/Expo dependencies
+if [ -d "track-recognition/dashboard" ] && [ -f "track-recognition/dashboard/package.json" ]; then
+    echo ""
+    echo "Installing dashboard dependencies..."
+    (cd track-recognition/dashboard && npm install)
+else
+    echo "Warning: track-recognition/dashboard/package.json not found, skipping dashboard install."
+fi
+
+# Python virtual environment for audio capture + Shazam recognition
+echo ""
+echo "Setting up Python audio & recognition environment..."
 if [ -d "hardware" ]; then
     cd hardware
-    
-    #create venv
     if [ ! -d "venv" ]; then
-        python3 -m venv venv
-        echo "venv created in $(pwd)"
+        "$PYTHON_BIN" -m venv venv
+        echo "Created virtual environment in $(pwd)/venv"
     else
-        echo "venv already exists"
+        echo "Virtual environment already exists."
     fi
 
-    #activate and install requirements
-    source venv/bin/activate
+    if [ -f "venv/Scripts/activate" ]; then
+        source venv/Scripts/activate
+    elif [ -f "venv/bin/activate" ]; then
+        source venv/bin/activate
+    fi
+
     if [ -f "requirements.txt" ]; then
         pip install -r requirements.txt
-        echo "Python dependencies installed"
     else
-        echo "No requirements.txt found, skipping python install :( "
+        echo "Warning: hardware/requirements.txt not found, skipping Python install."
     fi
     deactivate
-    
-    #go back to the root directory
-    cd ..
+    cd "$SCRIPT_DIR"
 else
-    echo "hardware directory not found :("
+    echo "Error: hardware directory not found."
+    exit 1
 fi
 
-#setup track-recognition .env
-echo -e "\nChecking environment variables..."
+# Optional backend .env template (no API keys required to run!)
+echo ""
+echo "Checking configuration files..."
 if [ ! -f "track-recognition/.env" ]; then
-    echo "Creating a template .env file..."
-    cat <<EOT >> track-recognition/.env
-audD_key=
-
+    cat <<EOT > track-recognition/.env
+# Optional: SpinScrobble recognizes tracks, artwork, and album metadata
+# without any API keys using Shazam, iTunes, and MusicBrainz.
+#
+# Only fill these in if you want Last.fm scrobbling and recommendations:
 LASTFM_API_KEY=
+LASTFM_API_SECRET=
 LASTFM_SESSION_KEY=
 EOT
-    echo "=================== [ACTION REQUIRED!!!!] .env created. Open track-recognition/.env and add your API keys there. ==================="
+    echo "Created track-recognition/.env (Last.fm keys are optional)."
 else
-    echo "trackrecognition/ .env file already exists"
+    echo "track-recognition/.env already exists (left untouched)."
 fi
 
-#create .env in track-recognition/dashboard/
+# Dashboard .env (auto-detects IP on web; this helps Expo Go on a phone)
+LOCAL_IP="$(detect_local_ip)"
 if [ ! -f "track-recognition/dashboard/.env" ]; then
-    echo "Creating a template dashboard .env file..."
-    cat <<EOT >> track-recognition/dashboard/.env
-EXPO_PUBLIC_API_URL=http://<IP_ADDR>:3000
+    cat <<EOT > track-recognition/dashboard/.env
+# Web automatically detects the backend URL from the browser hostname.
+# Set this only if you need to override it (for example, Expo Go on a phone).
+EXPO_PUBLIC_API_URL=http://${LOCAL_IP}:3000
 EOT
-    echo "=================== [ACTION REQUIRED!!!!] Update the IP address of the machine in track-recognition/dashboard/.env ==================="
+    echo "Created track-recognition/dashboard/.env (EXPO_PUBLIC_API_URL=http://${LOCAL_IP}:3000)."
 else
-    echo "Dashboard .env file already exists"
+    echo "track-recognition/dashboard/.env already exists (left untouched)."
 fi
 
-echo -e "\n========== SETUP COMPLETE!!!!!!!!! =========="
-echo "Run start.sh to run the program now!!"
-echo "Make sure to check your .envs or it will scream at you!"
-
-#echo -e "\nSteps to start process:"
-#echo "Open track-recognition directory and run \"node ./server.js\""
-#echo "Open the link it gives and authenticate with last.fm"
-#echo "Copy session key into track-recognition/.env"
-#echo "Kill and restart node server"
-#echo "Open new terminal, open hardware/ directory and run \"python main_capture.py\""
-#echo "Open another terminal (dont worry this is all just for now), go to track-recognition/dashboard directory, and run "npm run web" to start frontend dashboard server"
-
+echo ""
+echo "========================================"
+echo "           Setup complete!              "
+echo "========================================"
+echo "Track recognition works right away with no API keys required."
+echo "Run ./start.sh (or double-click a launcher) to start SpinScrobble."

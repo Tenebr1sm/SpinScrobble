@@ -8,11 +8,15 @@ const API_KEY = process.env.LASTFM_API_KEY;
 // This must exactly match the route you create in your Express app
 const CALLBACK_URL = 'http://localhost:3000/callback'; 
 
+function isConfigured() {
+  return Boolean(process.env.LASTFM_API_KEY && process.env.LASTFM_API_SECRET);
+}
+
 /**
  * Step 1: Generates the Last.fm OAuth login URL
  */
-function getLoginUrl() {
-  return `http://www.last.fm/api/auth/?api_key=${API_KEY}&cb=${CALLBACK_URL}`;
+function getLoginUrl(callbackUrl = CALLBACK_URL) {
+  return `http://www.last.fm/api/auth/?api_key=${API_KEY}&cb=${encodeURIComponent(callbackUrl)}`;
 }
 
 /**
@@ -44,6 +48,7 @@ async function getSessionKey(token) {
 }
 
 module.exports = {
+  isConfigured,
   getLoginUrl,
   getSessionKey
 };

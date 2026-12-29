@@ -1,90 +1,145 @@
 #!/bin/bash
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
+
 echo "========================================"
 echo "       Starting SpinScrobble...         "
 echo "========================================"
 
-#check if --verbose flag was passed
 VERBOSE=0
+OPEN_BROWSER=0
+PYTHON_ARGS=()
+
 for arg in "$@"; do
-    if [ "$arg" == "--verbose" ]; then
-        VERBOSE=1
-    fi
+    case "$arg" in
+        --verbose)
+            VERBOSE=1
+            PYTHON_ARGS+=("$arg")
+            ;;
+        --open)
+            OPEN_BROWSER=1
+            ;;
+        --no-browser)
+            OPEN_BROWSER=0
+            ;;
+        *)
+            PYTHON_ARGS+=("$arg")
+            ;;
+    esac
 done
 
-#catch ctrl+c to cleanly shut down all background processes at once
+# Auto-run first-time setup if dependencies are missing
+if [ ! -d "track-recognition/node_modules" ] || \
+   [ ! -d "track-recognition/dashboard/node_modules" ] || \
+   [ ! -d "hardware/venv" ]; then
+    echo "First-time setup needed. Running setup.sh automatically..."
+    echo ""
+    ./setup.sh || exit 1
+    echo ""
+fi
+
+# Catch exit/ctrl+c to cleanly shut down all background processes at once
 trap "echo -e '\nShutting down SpinScrobble...'; kill 0; exit" EXIT
 
-#start Node.js server in the background (by using &)
+open_browser() {
+    local url="$1"
+    if command -v xdg-open >/dev/null 2>&1; then
+        xdg-open "$url" >/dev/null 2>&1 &
+    elif command -v open >/dev/null 2>&1; then
+        open "$url" >/dev/null 2>&1 &
+    elif command -v cmd.exe >/dev/null 2>&1; then
+        cmd.exe /c start "" "$url" >/dev/null 2>&1 &
+    fi
+}
+
+detect_local_ip() {
+    if command -v hostname >/dev/null 2>&1; then
+        IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+        if [ -n "$IP" ]; then
+            echo "$IP"
+            return
+        fi
+    fi
+
+    if command -v ipconfig >/dev/null 2>&1; then
+        for iface in en0 en1; do
+            IP=$(ipconfig getifaddr "$iface" 2>/dev/null || true)
+            if [ -n "$IP" ]; then
+                echo "$IP"
+                return
+            fi
+        done
+    fi
+
+    echo "localhost"
+}
+
+# Start Node.js backend in the background
 if [ -d "track-recognition" ]; then
     echo "Starting Node.js backend..."
     cd track-recognition
 
-    #use -eq to strictly compare numbers instead of strings
     if [ $VERBOSE -eq 1 ]; then
         node server.js &
     else
         node server.js > /tmp/spinscrobble-backend.log 2>&1 &
     fi
-    cd ..
+    cd "$SCRIPT_DIR"
 else
-    echo "Error: track-recognition directory not found :("
+    echo "Error: track-recognition directory not found."
     exit 1
 fi
 
-#give the backend a second to boot up and open port 3000
 sleep 1
 
-#start Expo dashboard in background
+# Start Expo dashboard in background
 if [ -d "track-recognition/dashboard" ]; then
     echo "Starting React Expo dashboard..."
     cd track-recognition/dashboard
     if [ $VERBOSE -eq 1 ]; then
         BROWSER=none npm run web &
     else
-        #block the browser from launching by setting the environment variable (was crashing trying to open one)
-        BROWSER=none npm run web > /dev/null 2>&1 &
+        BROWSER=none npm run web > /tmp/spinscrobble-dashboard.log 2>&1 &
     fi
-    cd ../..
+    cd "$SCRIPT_DIR"
 else
-    echo "Error: dashboard directory not found :("
+    echo "Error: dashboard directory not found."
     exit 1
 fi
 
-#give react server a few secs to start port 8081
 sleep 3
 
-#start the Python hardware capture in the foreground (no & here)
+# Start Python hardware capture in the foreground
 if [ -d "hardware" ]; then
     echo -e "Starting Python hardware engine...\n"
     cd hardware
-    #do checks for windows and linux systems
     if [ -f "venv/Scripts/activate" ]; then
         source venv/Scripts/activate
     elif [ -f "venv/bin/activate" ]; then
         source venv/bin/activate
     fi
 
-    if [ $VERBOSE -eq 0 ]; then
-        #delayed background subshell block () to print URLs after python loads
-        (
-            sleep 2
-            #grab the host's local IP and print URLs manually
-            #awk splits the output after every space of "hostname -I" and gets the first line "$1", kinda like strtok() in C
-            HOST_IP=$(hostname -I | awk '{print $1}')
-            echo "Dashboard is ready: "
-            echo "  > Local: http://localhost:8081"
-            echo "  > Network: http://$HOST_IP:8081"
-            echo "  > Backend logs: /tmp/spinscrobble-backend.log"
-        ) &
-    fi
+    (
+        sleep 2
+        HOST_IP="$(detect_local_ip)"
+        echo "Dashboard is ready: "
+        echo "  > Local:          http://localhost:8081"
+        echo "  > Network:        http://$HOST_IP:8081"
+        if [ $VERBOSE -eq 0 ]; then
+            echo "  > Backend logs:   /tmp/spinscrobble-backend.log"
+            echo "  > Dashboard logs: /tmp/spinscrobble-dashboard.log"
+        fi
+        if [ $OPEN_BROWSER -eq 1 ]; then
+            open_browser "http://localhost:8081"
+        fi
+    ) &
 
-    python main_capture.py "$@"  #takes in argument/flag such as --verbose and sends directly to python script
+    python main_capture.py "${PYTHON_ARGS[@]}"
 else
-    echo "Error: hardware directory not found :("
+    echo "Error: hardware directory not found."
     kill 0
     exit 1
 fi
 
-#keeps script alive waiting for background processes
 wait
