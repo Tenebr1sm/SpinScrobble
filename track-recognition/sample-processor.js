@@ -1,7 +1,13 @@
 const path = require('path');
-const { uploadToAud } = require('./audd-client.js');
+const { recognizeWithShazam } = require('./shazam-client.js');
 const { SongValidator } = require('./song-validator.js');
 const { scrobbleToFm } = require('./lastfm-client.js');
+const {
+    fetchMusicBrainzMetadata,
+    fetchItunesMetadata,
+    chooseAlbumAndArtwork,
+    normalizeYearDate
+} = require('./metadata-enricher.js');
 
 const lastfmArtwork = require('./last-fm/fetchLastFmArtwork');
 
@@ -43,14 +49,14 @@ async function processSample(filePath, capturedAt) {
     let track;
 
     try {
-        track = await uploadToAud(filePath);
+        track = await recognizeWithShazam(filePath);
     } catch (error) {
-        console.log('Skipping validation. AudD request failed');
+        console.log('Skipping validation. Shazam request failed');
         return null;
     }
 
     if (!track) {
-        console.log('AudD did not recognize a track.');
+        console.log('Shazam did not recognize a track.');
         const validation = validator.process(null, capturedAt);
         console.log('Validation:', validation);
 
@@ -67,19 +73,51 @@ async function processSample(filePath, capturedAt) {
     const validation = validator.process(track, capturedAt);
 
     if (validation.accepted && validation.newTrack) {
-        //safely destructure with empty object fallback and extract duration
-        let { artworkUrl, albumName, duration } = (await lastfmArtwork.fetchLastFmArtwork(track.artist, track.title)) || {};
+        // Fetch Last.fm, MusicBrainz, and iTunes metadata in parallel on confirmation
+        const [lastFmData, musicBrainz, itunes] = await Promise.all([
+            lastfmArtwork.fetchLastFmArtwork(track.artist, track.title),
+            fetchMusicBrainzMetadata({
+                isrc: track.isrc,
+                artist: track.artist,
+                title: track.title
+            }),
+            fetchItunesMetadata({
+                artist: track.artist,
+                title: track.title
+            })
+        ]);
+
+        const { artworkUrl, albumName, duration } = lastFmData || {};
 
         //convert last.fm's duration to a number. set to null if 0 or NaN as fallback
-        let parsedDuration = parseInt(duration, 10);
-        let validDuration = (parsedDuration > 0) ? parsedDuration : null;
+        const parsedDuration = parseInt(duration, 10);
+        const validDuration = (parsedDuration > 0) ? parsedDuration : null;
+
+        const chosen = chooseAlbumAndArtwork({
+            shazamAlbum: track.album ?? track.apple_music?.albumName ?? track.apple_music?.album ?? null,
+            shazamArtwork: getArtworkUrl(track, null),
+            lastFm: { artworkUrl, albumName },
+            musicBrainz,
+            itunes
+        });
 
         currentTrack = {
             artist: track.artist,
             title: track.title,
-            album: cleanMetadata(albumName) ?? track.album ?? track.spotify?.album?.name ?? track.apple_music?.album ?? null,
-            artworkUrl: getArtworkUrl(track, artworkUrl),
-            duration: track.spotify?.duration_ms ?? track.apple_music?.durationInMillis ?? validDuration ?? null, //add duration with fallbacks
+            album: cleanMetadata(chosen.album) ?? null,
+            artworkUrl: chosen.artworkUrl ?? getArtworkUrl(track, artworkUrl),
+            duration:
+                musicBrainz?.duration ??
+                itunes?.duration ??
+                track.spotify?.duration_ms ??
+                track.apple_music?.durationInMillis ??
+                validDuration ??
+                null,
+            releaseDate:
+                musicBrainz?.releaseDate ??
+                itunes?.releaseDate ??
+                normalizeYearDate(track.release_date) ??
+                null,
             confirmedAt: capturedAt
         }; // update the current track for the dashboard
 

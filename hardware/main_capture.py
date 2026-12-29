@@ -30,9 +30,9 @@ NOISE_FLOOR = -68.0                 # dBFS
 MIN_SUSTAIN_CHUNKS = 7              # Wait 3.5 seconds
 
 # Rate limit protection
-SEEK_INTERVAL = 10.0                # seconds between audD requests
-CONFIRMED_COOLDOWN = 60.0           # if track found by audD, wait 60s before next request
-UNRECOGNIZED_COOLDOWN = 20.0        # if no track found by audD
+SEEK_INTERVAL = 10.0                # seconds between Shazam requests
+CONFIRMED_COOLDOWN = 60.0           # if track found by Shazam, wait 60s before next request
+UNRECOGNIZED_COOLDOWN = 20.0        # if no track found by Shazam
 
 def get_turntable_index():
     for idx, dev in enumerate(sd.query_devices()):
@@ -172,7 +172,7 @@ def process_and_send_sample(buffer_snapshot, sample_rate=44100):
     }
     
     try:
-        response = requests.post("http://localhost:3000/api/sample", json=payload, timeout=5.0)
+        response = requests.post("http://localhost:3000/api/sample", json=payload, timeout=25.0)
         data = response.json()
 
         if VERBOSE:

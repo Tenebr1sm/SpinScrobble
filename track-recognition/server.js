@@ -115,7 +115,7 @@ app.get('/api/recommendations', async (req, res) => {
   }
 
   try {
-    // 1. Try track.getSimilar with the exact artist & track from AudD
+    // 1. Try track.getSimilar with the exact artist & track from recognition
     let rawTracks = await querySimilarTracks(artist, track, apiKey);
 
     // 2. Strip "(feat. ...)" / "[...]" noise or resolve Last.fm's canonical title via track.search
