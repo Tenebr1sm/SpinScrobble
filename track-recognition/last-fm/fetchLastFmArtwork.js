@@ -1,6 +1,8 @@
 //use commonJS to prevent crashes
 require('dotenv').config();
 const axios = require('axios');
+const { isLikelyCompilation } = require('../metadata-enricher');
+const { normalizeText } = require('../track-utils');
 
 async function fetchLastFmArtwork(artist, track, apiKey = process.env.LASTFM_API_KEY) {
   try {
@@ -21,7 +23,8 @@ async function fetchLastFmArtwork(artist, track, apiKey = process.env.LASTFM_API
     let images = infoRes.data?.track?.album?.image || [];
 
     //check if the returned album is a compilation
-    const isCompilation = albumName && /collection|hits|anthology|best of/i.test(albumName);
+    const isCompilation = isLikelyCompilation(albumName);
+    const targetArtist = normalizeText(artist, false);
 
     //if compilation, try to fetch the original album using track.search
     if (isCompilation) {
@@ -40,10 +43,12 @@ async function fetchLastFmArtwork(artist, track, apiKey = process.env.LASTFM_API
 
             const searchResults = searchRes.data?.results?.trackmatches?.track || [];
             
-            // Find a result where the album doesn't look like a compilation
-            // Note: track.search doesn't return album names directly, so this is a heuristic.
-            // A more robust approach requires checking the albums of the search results.
-             for (const result of searchResults) {
+             for (const result of searchResults.slice(0, 3)) {
+                const candidateArtist = normalizeText(result.artist, false);
+                if (!candidateArtist || (candidateArtist !== targetArtist && !candidateArtist.includes(targetArtist))) {
+                    continue;
+                }
+
                 //fetch info for this specific search result
                  const specificInfoRes = await axios.get('https://ws.audioscrobbler.com/2.0/', {
                     params: {
@@ -52,11 +57,12 @@ async function fetchLastFmArtwork(artist, track, apiKey = process.env.LASTFM_API
                         track: result.name,
                         api_key: apiKey,
                         format: 'json'
-                    }
+                    },
+                    timeout: 4000,
                  });
                  
                  const potentialAlbum = specificInfoRes.data?.track?.album?.title;
-                 if(potentialAlbum && !/collection|hits|anthology|best of/i.test(potentialAlbum)) {
+                 if (potentialAlbum && !isLikelyCompilation(potentialAlbum)) {
                      albumName = potentialAlbum;
                      images = specificInfoRes.data?.track?.album?.image || [];
                      break; //found a non-compilation album!
