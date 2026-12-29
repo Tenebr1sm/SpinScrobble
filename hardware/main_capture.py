@@ -30,9 +30,12 @@ NOISE_FLOOR = -68.0                 # dBFS
 MIN_SUSTAIN_CHUNKS = 7              # Wait 3.5 seconds
 
 # Rate limit protection
-SEEK_INTERVAL = 10.0                # seconds between Shazam requests
+SEEK_INTERVAL = 15.0                # seconds between Shazam requests
 CONFIRMED_COOLDOWN = 60.0           # if track found by Shazam, wait 60s before next request
 UNRECOGNIZED_COOLDOWN = 20.0        # if no track found by Shazam
+ERROR_COOLDOWN = 30.0               # if recognition errors (non-429)
+RATE_LIMIT_COOLDOWN = 60.0          # initial backoff on Shazam 429 rate limit
+MAX_RATE_LIMIT_COOLDOWN = 180.0     # max backoff on repeated Shazam 429s
 
 def get_turntable_index():
     for idx, dev in enumerate(sd.query_devices()):
@@ -49,6 +52,7 @@ last_sample_time = 0.0
 
 # Adaptive timer state
 poll_interval = SEEK_INTERVAL
+rate_limit_backoff = RATE_LIMIT_COOLDOWN
 is_track_confirmed = False
 is_sending_sample = False
 
@@ -146,7 +150,7 @@ def audio_callback(indata, frames, time_info, status):
             threading.Thread(target=process_and_send_sample, args=(buffer_copy,)).start()
 
 def process_and_send_sample(buffer_snapshot, sample_rate=44100):
-    global poll_interval, is_track_confirmed, is_sending_sample
+    global poll_interval, rate_limit_backoff, is_track_confirmed, is_sending_sample
     if len(buffer_snapshot) < 16:
         print("\n[API] Buffer not full yet (under 8s), skipping...")
         is_sending_sample = False
@@ -179,22 +183,38 @@ def process_and_send_sample(buffer_snapshot, sample_rate=44100):
             print(f"\n[API] Success! Node responded: {data}")
 
         # adjust cooldown based on whether track was recognized
-        validation = data.get("validation", {})
+        validation = data.get("validation")
         if validation:
             accepted = validation.get("accepted", False)
             reason = validation.get("reason", "")
+            error_type = validation.get("errorType")
             matches = validation.get("matches", 0)
+            now_str = datetime.now().strftime('%H:%M:%S')
 
-            if accepted:
+            if error_type == "rate_limited" or reason == "Rate limited":
+                poll_interval = rate_limit_backoff
+                print(f"[{now_str}] [API Timer] Shazam rate limited (429). Backing off for {poll_interval:.0f}s.")
+                rate_limit_backoff = min(rate_limit_backoff * 2, MAX_RATE_LIMIT_COOLDOWN)
+            elif error_type or reason == "Recognition error":
+                poll_interval = ERROR_COOLDOWN
+                err_msg = validation.get("error", "unknown error")
+                print(f"[{now_str}] [API Timer] Recognition error ({err_msg}). Retrying in {ERROR_COOLDOWN:.0f}s.")
+            elif accepted:
+                rate_limit_backoff = RATE_LIMIT_COOLDOWN
                 is_track_confirmed = True
                 poll_interval = CONFIRMED_COOLDOWN
-                print(f"[{datetime.now().strftime('%H:%M:%S')}] [API Timer] Track confirmed. Next request in {CONFIRMED_COOLDOWN}s.")
+                print(f"[{now_str}] [API Timer] Track confirmed. Next request in {CONFIRMED_COOLDOWN}s.")
             elif reason == "No track":
+                rate_limit_backoff = RATE_LIMIT_COOLDOWN
                 poll_interval = UNRECOGNIZED_COOLDOWN
-                print(f"[{datetime.now().strftime('%H:%M:%S')}] [API Timer] No track recognized. Next request in {UNRECOGNIZED_COOLDOWN}s.")
+                print(f"[{now_str}] [API Timer] No track recognized. Next request in {UNRECOGNIZED_COOLDOWN}s.")
             else:
+                rate_limit_backoff = RATE_LIMIT_COOLDOWN
                 poll_interval = SEEK_INTERVAL
-                print(f"[{datetime.now().strftime('%H:%M:%S')}] [API Timer] Seeking match ({reason} | Match {matches}/3). Next request in {SEEK_INTERVAL}s.")
+                print(f"[{now_str}] [API Timer] Seeking match ({reason} | Match {matches}/3). Next request in {SEEK_INTERVAL}s.")
+        else:
+            poll_interval = ERROR_COOLDOWN
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] [API Timer] No validation result returned. Retrying in {ERROR_COOLDOWN:.0f}s.")
                 
     except requests.RequestException as e:
         print(f"\n[API] Node backend unreachable. Error: {e}")

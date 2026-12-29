@@ -6,6 +6,7 @@ from typing import Any
 
 from aiohttp_retry import ExponentialRetry
 from shazamio import HTTPClient, Shazam
+from shazamio.exceptions import RateLimited
 
 RECOGNIZE_TIMEOUT_SECONDS = 15.0
 
@@ -140,12 +141,16 @@ def main() -> int:
 
     try:
         payload = asyncio.run(recognize_file(sys.argv[1]))
+    except RateLimited as exc:
+        payload = {"status": "error", "error_type": "rate_limited", "error": str(exc)}
+        print(json.dumps(payload))
+        return 1
     except asyncio.TimeoutError:
-        payload = {"status": "error", "error": "Shazam recognition timed out"}
+        payload = {"status": "error", "error_type": "timeout", "error": "Shazam recognition timed out"}
         print(json.dumps(payload))
         return 1
     except Exception as exc:  # noqa: BLE001
-        payload = {"status": "error", "error": str(exc)}
+        payload = {"status": "error", "error_type": "error", "error": str(exc)}
         print(json.dumps(payload))
         return 1
 

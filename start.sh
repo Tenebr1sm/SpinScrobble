@@ -24,8 +24,7 @@ if [ -d "track-recognition" ]; then
     if [ $VERBOSE -eq 1 ]; then
         node server.js &
     else
-        # "> /dev/null 2>&1 &" tells the system to discard all standard output
-        node server.js > /dev/null 2>&1 &
+        node server.js > /tmp/spinscrobble-backend.log 2>&1 &
     fi
     cd ..
 else
@@ -76,6 +75,7 @@ if [ -d "hardware" ]; then
             echo "Dashboard is ready: "
             echo "  > Local: http://localhost:8081"
             echo "  > Network: http://$HOST_IP:8081"
+            echo "  > Backend logs: /tmp/spinscrobble-backend.log"
         ) &
     fi
 

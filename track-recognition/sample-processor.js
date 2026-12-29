@@ -51,8 +51,23 @@ async function processSample(filePath, capturedAt) {
     try {
         track = await recognizeWithShazam(filePath);
     } catch (error) {
+        const errorType = error?.errorType || 'error';
+        if (errorType === 'rate_limited') {
+            console.warn('Skipping validation. Shazam rate limited (429).');
+            return {
+                accepted: false,
+                reason: 'Rate limited',
+                errorType: 'rate_limited',
+                error: error.message
+            };
+        }
         console.log('Skipping validation. Shazam request failed');
-        return null;
+        return {
+            accepted: false,
+            reason: 'Recognition error',
+            errorType,
+            error: error?.message || 'Unknown error'
+        };
     }
 
     if (!track) {

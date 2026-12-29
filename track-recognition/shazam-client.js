@@ -51,14 +51,18 @@ function recognizeWithShazam(filePath) {
 
         if (error) {
           const detail = parsed?.error || (stderr || '').trim() || error.message;
+          const wrapped = new Error(detail);
+          wrapped.errorType = parsed?.error_type || 'error';
           console.error(`[SHAZAM] Recognition failed for ${filePath}:`, detail);
-          return reject(new Error(detail));
+          return reject(wrapped);
         }
 
         if (!parsed || parsed.status !== 'success') {
           const detail = parsed?.error || 'Invalid JSON response from Shazam recognizer';
+          const wrapped = new Error(detail);
+          wrapped.errorType = parsed?.error_type || 'error';
           console.error('[SHAZAM] Unexpected response:', detail);
-          return reject(new Error(detail));
+          return reject(wrapped);
         }
 
         if (!parsed.result) {
