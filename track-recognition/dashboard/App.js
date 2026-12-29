@@ -4,6 +4,7 @@ import {
   ImageBackground,
   Linking,
   Platform,
+  Pressable,
   SafeAreaView,
   ScrollView,
   useWindowDimensions,
@@ -15,6 +16,7 @@ import {
   Provider as PaperProvider,
   Snackbar,
   Surface,
+  Text,
 } from 'react-native-paper';
 
 import EventsBox from './components/EventsBox';
@@ -23,9 +25,15 @@ import HistoryCard from './components/HistoryCard';
 import LastFmAuthBar from './components/LastFmAuthBar';
 import NowPlayingCard from './components/NowPlayingCard';
 import RecommendationsBar from './components/RecommendationsBar';
+import SettingsCard from './components/SettingsCard';
 import WaitingCard from './components/WaitingCard';
 import { useLastFmAuth } from './hooks/useLastFmAuth';
 import { useTrackPoller } from './hooks/useTrackPoller';
+
+const DEFAULT_WIDGETS = {
+  showRecommendations: true,
+  showEvents: false,
+};
 
 export default function App() {
   const {
@@ -38,11 +46,17 @@ export default function App() {
     isPolling,
     togglePolling,
     refreshTrack,
+    selectAlbumPreference,
+    resetAlbumPreference,
+    selectArtistPreference,
+    resetArtistPreference,
+    selectTitlePreference,
+    resetTitlePreference,
     snackbarMessage,
     setSnackbarMessage,
   } = useTrackPoller();
 
-  const { loggedIn, username, authLoading, login, logout } = useLastFmAuth(
+  const { loggedIn, username, configured, authLoading, login, logout } = useLastFmAuth(
     setSnackbarMessage
   );
 
@@ -50,6 +64,7 @@ export default function App() {
   const isDesktop = width >= 960;
 
   const [activeTab, setActiveTab] = useState('nowPlaying');
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(() => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const saved = window.localStorage.getItem('spinscrobble_dark_mode');
@@ -58,11 +73,31 @@ export default function App() {
     return true;
   });
 
+  const [widgets, setWidgets] = useState(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        const saved = window.localStorage.getItem('spinscrobble_widgets');
+        if (saved) {
+          return { ...DEFAULT_WIDGETS, ...JSON.parse(saved) };
+        }
+      } catch {
+        // Ignore malformed localStorage value
+      }
+    }
+    return DEFAULT_WIDGETS;
+  });
+
   useEffect(() => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.localStorage.setItem('spinscrobble_dark_mode', JSON.stringify(isDarkMode));
     }
   }, [isDarkMode]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.localStorage.setItem('spinscrobble_widgets', JSON.stringify(widgets));
+    }
+  }, [widgets]);
 
   const openLastFmTrack = (targetTrack) => {
     if (!targetTrack) return;
@@ -82,7 +117,11 @@ export default function App() {
   };
 
   const isWaitingScreen = !track || statusPhase === 'waiting';
-  const showDesktopSplit = isDesktop && activeTab === 'nowPlaying' && !isWaitingScreen;
+  const hasRightSidebar = Boolean(widgets.showRecommendations || widgets.showEvents);
+  const showDesktopSplit =
+    isDesktop && activeTab === 'nowPlaying' && !isWaitingScreen && hasRightSidebar;
+  const onlyRecommendations = widgets.showRecommendations && !widgets.showEvents;
+  const onlyEvents = widgets.showEvents && !widgets.showRecommendations;
 
   return (
     <PaperProvider
@@ -118,7 +157,7 @@ export default function App() {
               paddingHorizontal: 20,
             }}
           >
-            {/* Top-Right Last.fm Account Bar */}
+            {/* Top-Right Controls: Last.fm Account Bar + Settings Gear */}
             <View
               style={
                 isDesktop
@@ -127,12 +166,18 @@ export default function App() {
                       top: 16,
                       right: 24,
                       zIndex: 20,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 10,
                     }
                   : {
                       width: '100%',
                       maxWidth: 560,
                       alignSelf: 'center',
-                      alignItems: 'flex-end',
+                      flexDirection: 'row',
+                      justifyContent: 'flex-end',
+                      alignItems: 'center',
+                      gap: 10,
                       marginBottom: 8,
                     }
               }
@@ -140,10 +185,42 @@ export default function App() {
               <LastFmAuthBar
                 loggedIn={loggedIn}
                 username={username}
+                configured={configured}
                 authLoading={authLoading}
                 onLogin={login}
-                onLogout={logout}
+                onOpenSettings={() => setSettingsOpen(true)}
               />
+              <Pressable
+                accessibilityLabel={settingsOpen ? 'Close settings' : 'Open settings'}
+                onPress={() => setSettingsOpen((prev) => !prev)}
+                style={({ pressed, hovered }) => ({
+                  width: 36,
+                  height: 36,
+                  borderRadius: 18,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderWidth: 1,
+                  borderColor: settingsOpen
+                    ? isDarkMode
+                      ? '#d0bcff'
+                      : '#6750a4'
+                    : isDarkMode
+                    ? 'rgba(255,255,255,0.22)'
+                    : 'rgba(0,0,0,0.18)',
+                  backgroundColor: settingsOpen
+                    ? isDarkMode
+                      ? 'rgba(208,188,255,0.18)'
+                      : 'rgba(103,80,164,0.12)'
+                    : hovered
+                    ? isDarkMode
+                      ? 'rgba(255,255,255,0.1)'
+                      : 'rgba(0,0,0,0.06)'
+                    : 'transparent',
+                  opacity: pressed ? 0.7 : 1,
+                })}
+              >
+                <Text style={{ fontSize: 18, lineHeight: 20 }}>⚙</Text>
+              </Pressable>
             </View>
 
             <View
@@ -159,7 +236,10 @@ export default function App() {
                 isDarkMode={isDarkMode}
                 onToggleTheme={() => setIsDarkMode((prev) => !prev)}
                 activeTab={activeTab}
-                onTabChange={setActiveTab}
+                onTabChange={(nextTab) => {
+                  setSettingsOpen(false);
+                  setActiveTab(nextTab);
+                }}
                 historyCount={history.length}
               />
 
@@ -168,32 +248,48 @@ export default function App() {
                   <View
                     style={{
                       flexDirection: isDesktop ? 'row' : 'column',
-                      alignItems: 'flex-start',
+                      alignItems: isDesktop ? 'stretch' : 'flex-start',
                       gap: 24,
                     }}
                   >
                     {/* Left Column: Now Playing Card */}
-                    <View style={{ width: isDesktop ? 440 : '100%' }}>
+                    <View style={{ width: showDesktopSplit ? 440 : '100%' }}>
                       <NowPlayingCard
                         track={track}
                         isNewSongBannerVisible={statusPhase === 'detected'}
                         onOpenDiscogs={openDiscogsRelease}
                         onOpenLastFm={openLastFmTrack}
+                        onSelectAlbum={selectAlbumPreference}
+                        onResetAlbum={resetAlbumPreference}
+                        onSelectArtist={selectArtistPreference}
+                        onResetArtist={resetArtistPreference}
+                        onSelectTitle={selectTitlePreference}
+                        onResetTitle={resetTitlePreference}
                       />
                     </View>
 
                     {/* Right Column on Desktop (or Stacked Below on Mobile) */}
-                    <View
-                      style={{
-                        flex: isDesktop ? 1 : 0,
-                        minWidth: isDesktop ? 0 : undefined,
-                        width: isDesktop ? undefined : '100%',
-                        gap: 20,
-                      }}
-                    >
-                      <RecommendationsBar track={track} />
-                      <EventsBox track={track} />
-                    </View>
+                    {hasRightSidebar ? (
+                      <View
+                        style={{
+                          flex: isDesktop ? 1 : 0,
+                          minWidth: isDesktop ? 0 : undefined,
+                          width: isDesktop ? undefined : '100%',
+                          justifyContent: onlyEvents ? 'center' : 'flex-start',
+                          gap: 20,
+                        }}
+                      >
+                        {widgets.showRecommendations ? (
+                          <RecommendationsBar
+                            track={track}
+                            expanded={onlyRecommendations}
+                          />
+                        ) : null}
+                        {widgets.showEvents ? (
+                          <EventsBox track={track} expanded={onlyEvents} />
+                        ) : null}
+                      </View>
+                    ) : null}
                   </View>
                 ) : (
                   <WaitingCard
@@ -212,6 +308,39 @@ export default function App() {
               )}
             </View>
           </ScrollView>
+
+          <SettingsCard
+            visible={settingsOpen}
+            showRecommendations={widgets.showRecommendations}
+            onToggleRecommendations={() =>
+              setWidgets((prev) => ({
+                ...prev,
+                showRecommendations: !prev.showRecommendations,
+              }))
+            }
+            showEvents={widgets.showEvents}
+            onToggleEvents={() =>
+              setWidgets((prev) => ({
+                ...prev,
+                showEvents: !prev.showEvents,
+              }))
+            }
+            isDarkMode={isDarkMode}
+            onToggleTheme={() => setIsDarkMode((prev) => !prev)}
+            isPolling={isPolling}
+            onTogglePolling={togglePolling}
+            lastFmLoggedIn={loggedIn}
+            lastFmUsername={username}
+            lastFmConfigured={configured}
+            lastFmAuthLoading={authLoading}
+            onLastFmLogin={login}
+            onLastFmLogout={logout}
+            onResetWidgets={() => {
+              setWidgets(DEFAULT_WIDGETS);
+              setSnackbarMessage('Widget settings reset to defaults');
+            }}
+            onClose={() => setSettingsOpen(false)}
+          />
 
           <Snackbar
             visible={Boolean(snackbarMessage)}

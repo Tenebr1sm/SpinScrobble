@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, ScrollView, View } from 'react-native';
+import { Linking, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { ActivityIndicator, Card, Chip, Surface, Text } from 'react-native-paper';
+import { API_URL } from '../config';
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:3000';
-
-export default function RecommendationsBar({ track }) {
+export default function RecommendationsBar({ track, expanded = false }) {
+  const { width } = useWindowDimensions();
+  const useGrid = expanded && width >= 960;
   const [recommendations, setRecommendations] = useState([]);
   const [failedImages, setFailedImages] = useState({});
   const [loading, setLoading] = useState(false);
@@ -68,14 +69,12 @@ export default function RecommendationsBar({ track }) {
           </Text>
         </Card>
       ) : (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={true}
-          contentContainerStyle={{ gap: 12, paddingVertical: 6, paddingHorizontal: 4 }}
-        >
-          {recommendations.map((rec, index) => {
+        (() => {
+          const cards = recommendations.map((rec, index) => {
             const cardKey = `${rec.artist}-${rec.title}-${index}`;
             const hasCover = Boolean(rec.artworkUrl) && !failedImages[cardKey];
+            const cardWidth = useGrid ? 140 : 165;
+            const artSize = useGrid ? 116 : 130;
 
             return (
               <Pressable
@@ -89,12 +88,15 @@ export default function RecommendationsBar({ track }) {
                   Linking.openURL(targetUrl);
                 }}
                 style={({ pressed, hovered }) => ({
+                  width: useGrid ? '31%' : cardWidth,
+                  minWidth: useGrid ? 132 : undefined,
+                  flexGrow: useGrid ? 1 : 0,
                   transform: [
                     { scale: pressed ? 0.96 : hovered ? 1.03 : 1 },
                   ],
                 })}
               >
-                <Card mode="contained" style={{ width: 165, padding: 8 }}>
+                <Card mode="contained" style={{ width: '100%', padding: 8 }}>
                   {hasCover ? (
                     <Card.Cover
                       source={{ uri: rec.artworkUrl }}
@@ -103,8 +105,8 @@ export default function RecommendationsBar({ track }) {
                       }
                       resizeMode="contain"
                       style={{
-                        height: 130,
-                        width: 130,
+                        height: artSize,
+                        width: artSize,
                         alignSelf: 'center',
                         backgroundColor: 'transparent',
                       }}
@@ -113,8 +115,8 @@ export default function RecommendationsBar({ track }) {
                     <Surface
                       elevation={1}
                       style={{
-                        height: 130,
-                        width: 130,
+                        height: artSize,
+                        width: artSize,
                         alignSelf: 'center',
                         justifyContent: 'center',
                         alignItems: 'center',
@@ -144,8 +146,33 @@ export default function RecommendationsBar({ track }) {
                 </Card>
               </Pressable>
             );
-          })}
-        </ScrollView>
+          });
+
+          if (useGrid) {
+            return (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  flexWrap: 'wrap',
+                  gap: 12,
+                  paddingVertical: 4,
+                }}
+              >
+                {cards}
+              </View>
+            );
+          }
+
+          return (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={true}
+              contentContainerStyle={{ gap: 12, paddingVertical: 6, paddingHorizontal: 4 }}
+            >
+              {cards}
+            </ScrollView>
+          );
+        })()
       )}
     </View>
   );

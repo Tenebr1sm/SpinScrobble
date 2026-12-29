@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
-
-const API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:3000';
+import { API_URL } from '../config';
 
 export function useTrackPoller() {
   const [track, setTrack] = useState(null);
@@ -58,18 +57,23 @@ export function useTrackPoller() {
         setTrack(null);
         setStatusPhase('waiting');
       } else {
-        const incomingKey = `${incoming.artist}-${incoming.title}`;
+        const keyArtist = incoming.originalArtist || incoming.artist;
+        const keyTitle = incoming.originalTitle || incoming.title;
+        const incomingKey = `${keyArtist}-${keyTitle}`;
         const previousKey = currentTrackKeyRef.current;
 
         if (incomingKey !== previousKey) {
           const hadPreviousTrack = previousKey !== null;
           currentTrackKeyRef.current = incomingKey;
 
-          const confirmedAt = new Date().toLocaleTimeString([], {
+          const parsedStart = Number(incoming.confirmedAt);
+          const startedAt =
+            Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : Date.now();
+          const confirmedAt = new Date(startedAt).toLocaleTimeString([], {
             hour: '2-digit',
             minute: '2-digit',
           });
-          const confirmedTrack = { ...incoming, confirmedAt };
+          const confirmedTrack = { ...incoming, confirmedAt, startedAt };
           const historyEntry = {
             ...confirmedTrack,
             id: `${incomingKey}-${Date.now()}`,
@@ -89,6 +93,44 @@ export function useTrackPoller() {
           } else {
             showDetectedThenClean(confirmedTrack);
           }
+        } else {
+          // Keep metadata in sync when the user overrides the album live
+          setTrack((prev) => {
+            if (!prev) return prev;
+            const parsedStart = Number(incoming.confirmedAt);
+            const nextStartedAt =
+              Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : prev.startedAt;
+            if (
+              prev.artist === incoming.artist &&
+              prev.title === incoming.title &&
+              prev.album === incoming.album &&
+              prev.artworkUrl === incoming.artworkUrl &&
+              prev.duration === incoming.duration &&
+              prev.releaseDate === incoming.releaseDate &&
+              prev.isCustomAlbum === incoming.isCustomAlbum &&
+              prev.isCustomArtist === incoming.isCustomArtist &&
+              prev.isCustomTitle === incoming.isCustomTitle &&
+              prev.startedAt === nextStartedAt
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              artist: incoming.artist,
+              originalArtist: incoming.originalArtist ?? prev.originalArtist,
+              title: incoming.title,
+              originalTitle: incoming.originalTitle ?? prev.originalTitle,
+              album: incoming.album,
+              artworkUrl: incoming.artworkUrl,
+              duration: incoming.duration,
+              releaseDate: incoming.releaseDate,
+              albumOptions: incoming.albumOptions ?? prev.albumOptions,
+              isCustomAlbum: incoming.isCustomAlbum,
+              isCustomArtist: incoming.isCustomArtist,
+              isCustomTitle: incoming.isCustomTitle,
+              startedAt: nextStartedAt,
+            };
+          });
         }
       }
 
@@ -125,6 +167,214 @@ export function useTrackPoller() {
 
   const clearHistory = () => setHistory([]);
 
+  const selectAlbumPreference = useCallback(async (targetTrack, option) => {
+    if (!targetTrack || !option?.album) return false;
+    try {
+      const response = await fetch(`${API_URL}/api/album-preference`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          artist: targetTrack.artist,
+          originalArtist: targetTrack.originalArtist || targetTrack.artist,
+          title: targetTrack.title,
+          originalTitle: targetTrack.originalTitle || targetTrack.title,
+          album: option.album,
+          releaseDate: option.releaseDate || null,
+          releaseGroupId: option.releaseGroupId || null,
+          artworkUrl: option.artworkUrl || null,
+          duration: option.duration || null,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      if (data.track) {
+        setTrack((prev) => (prev ? { ...prev, ...data.track, confirmedAt: prev.confirmedAt } : prev));
+        setHistory((prev) =>
+          prev.map((entry, idx) =>
+            idx === 0 && entry.title === targetTrack.title
+              ? { ...entry, artist: data.track.artist, album: data.track.album, artworkUrl: data.track.artworkUrl }
+              : entry
+          )
+        );
+      }
+      setSnackbarMessage(`Saved preferred album: ${option.album}`);
+      return true;
+    } catch {
+      setSnackbarMessage('Could not save album preference');
+      return false;
+    }
+  }, []);
+
+  const resetAlbumPreference = useCallback(async (targetTrack) => {
+    if (!targetTrack) return false;
+    try {
+      const response = await fetch(`${API_URL}/api/album-preference`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          artist: targetTrack.artist,
+          originalArtist: targetTrack.originalArtist || targetTrack.artist,
+          title: targetTrack.title,
+          originalTitle: targetTrack.originalTitle || targetTrack.title,
+          field: 'album',
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      setTrack((prev) => (prev ? { ...prev, isCustomAlbum: false } : prev));
+      setSnackbarMessage('Cleared album override (will apply on next spin)');
+      return true;
+    } catch {
+      setSnackbarMessage('Could not clear album preference');
+      return false;
+    }
+  }, []);
+
+  const selectArtistPreference = useCallback(async (targetTrack, preferredArtist) => {
+    const trimmed = (preferredArtist || '').trim();
+    if (!targetTrack || !trimmed) return false;
+    try {
+      const response = await fetch(`${API_URL}/api/album-preference`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          artist: targetTrack.artist,
+          originalArtist: targetTrack.originalArtist || targetTrack.artist,
+          title: targetTrack.title,
+          originalTitle: targetTrack.originalTitle || targetTrack.title,
+          preferredArtist: trimmed,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      if (data.track) {
+        setTrack((prev) => (prev ? { ...prev, ...data.track, confirmedAt: prev.confirmedAt } : prev));
+        setHistory((prev) =>
+          prev.map((entry, idx) =>
+            idx === 0 && entry.title === targetTrack.title
+              ? { ...entry, artist: data.track.artist }
+              : entry
+          )
+        );
+      }
+      setSnackbarMessage(`Saved preferred artist: ${trimmed}`);
+      return true;
+    } catch {
+      setSnackbarMessage('Could not save artist preference');
+      return false;
+    }
+  }, []);
+
+  const resetArtistPreference = useCallback(async (targetTrack) => {
+    if (!targetTrack) return false;
+    try {
+      const response = await fetch(`${API_URL}/api/album-preference`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          artist: targetTrack.artist,
+          originalArtist: targetTrack.originalArtist || targetTrack.artist,
+          title: targetTrack.title,
+          originalTitle: targetTrack.originalTitle || targetTrack.title,
+          field: 'artist',
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      if (data.track) {
+        setTrack((prev) => (prev ? { ...prev, ...data.track, confirmedAt: prev.confirmedAt } : prev));
+        setHistory((prev) =>
+          prev.map((entry, idx) =>
+            idx === 0 && entry.title === targetTrack.title
+              ? { ...entry, artist: data.track.artist }
+              : entry
+          )
+        );
+      }
+      setSnackbarMessage(`Reset artist to ${targetTrack.originalArtist || data.track?.artist}`);
+      return true;
+    } catch {
+      setSnackbarMessage('Could not reset artist preference');
+      return false;
+    }
+  }, []);
+
+  const selectTitlePreference = useCallback(async (targetTrack, preferredTitle) => {
+    const trimmed = (preferredTitle || '').trim();
+    if (!targetTrack || !trimmed) return false;
+    try {
+      const response = await fetch(`${API_URL}/api/album-preference`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          artist: targetTrack.artist,
+          originalArtist: targetTrack.originalArtist || targetTrack.artist,
+          title: targetTrack.title,
+          originalTitle: targetTrack.originalTitle || targetTrack.title,
+          preferredTitle: trimmed,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      if (data.track) {
+        setTrack((prev) => (prev ? { ...prev, ...data.track, confirmedAt: prev.confirmedAt } : prev));
+        setHistory((prev) =>
+          prev.map((entry, idx) =>
+            idx === 0 ? { ...entry, title: data.track.title } : entry
+          )
+        );
+      }
+      setSnackbarMessage(`Saved preferred title: ${trimmed}`);
+      return true;
+    } catch {
+      setSnackbarMessage('Could not save title preference');
+      return false;
+    }
+  }, []);
+
+  const resetTitlePreference = useCallback(async (targetTrack) => {
+    if (!targetTrack) return false;
+    try {
+      const response = await fetch(`${API_URL}/api/album-preference`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          artist: targetTrack.artist,
+          originalArtist: targetTrack.originalArtist || targetTrack.artist,
+          title: targetTrack.title,
+          originalTitle: targetTrack.originalTitle || targetTrack.title,
+          field: 'title',
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      if (data.track) {
+        setTrack((prev) => (prev ? { ...prev, ...data.track, confirmedAt: prev.confirmedAt } : prev));
+        setHistory((prev) =>
+          prev.map((entry, idx) =>
+            idx === 0 ? { ...entry, title: data.track.title } : entry
+          )
+        );
+      }
+      setSnackbarMessage(`Reset title to ${targetTrack.originalTitle || data.track?.title}`);
+      return true;
+    } catch {
+      setSnackbarMessage('Could not reset title preference');
+      return false;
+    }
+  }, []);
+
   return {
     track,
     history,
@@ -135,6 +385,12 @@ export function useTrackPoller() {
     isPolling,
     togglePolling,
     refreshTrack,
+    selectAlbumPreference,
+    resetAlbumPreference,
+    selectArtistPreference,
+    resetArtistPreference,
+    selectTitlePreference,
+    resetTitlePreference,
     snackbarMessage,
     setSnackbarMessage,
   };
