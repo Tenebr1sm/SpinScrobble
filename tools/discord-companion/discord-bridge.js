@@ -1,48 +1,195 @@
 const { Client } = require('@xhayper/discord-rpc');
 require('dotenv').config();
 
-const rpcClient = new Client({ clientId: '1562650239486402630' });
+const CLIENT_ID = '1562650239486402630';
 const PI_URL = process.env.PI_URL;
+const POLL_INTERVAL_MS = 5000;
+const FETCH_TIMEOUT_MS = 4000;
+const INITIAL_RECONNECT_DELAY_MS = 5000;
+const MAX_RECONNECT_DELAY_MS = 30000;
+
+if (!PI_URL) {
+    console.error('Missing PI_URL in .env (e.g. PI_URL=http://192.168.1.20:3000/api/current-track).');
+    process.exit(1);
+}
+
+let rpcClient = null;
+let pollTimer = null;
+let reconnectTimer = null;
+let reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
+let isConnected = false;
+let isConnecting = false;
+let isChecking = false;
+let lastTrackKey = null;
+
+function stopPolling() {
+    if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+    }
+}
+
+function resetState() {
+    stopPolling();
+    isConnected = false;
+    isChecking = false;
+    lastTrackKey = null;
+}
+
+async function teardownClient() {
+    const client = rpcClient;
+    rpcClient = null;
+    resetState();
+
+    if (client) {
+        try {
+            client.removeAllListeners();
+            await client.destroy();
+        } catch {
+            // Stale IPC socket may already be closed
+        }
+    }
+}
+
+function scheduleReconnect(reason) {
+    if (reconnectTimer || isConnecting) return;
+
+    const delay = reconnectDelayMs;
+    reconnectDelayMs = Math.min(reconnectDelayMs * 2, MAX_RECONNECT_DELAY_MS);
+    console.warn(`Discord IPC unavailable (${reason}). Reconnecting in ${delay / 1000}s...`);
+
+    reconnectTimer = setTimeout(async () => {
+        reconnectTimer = null;
+        await teardownClient();
+        await connectDiscord();
+    }, delay);
+}
+
+function buildTrackKey(track) {
+    if (!track) return '__NONE__';
+    return `${track.artist || ''}|${track.title || ''}|${track.album || ''}|${track.confirmedAt || ''}`;
+}
 
 async function checkTurntable() {
-    try {
-        const response = await fetch(PI_URL);
-        const data = await response.json();
+    if (!isConnected || !rpcClient?.user || isChecking) return;
+    isChecking = true;
 
-        //data.track will be null if the needle is lifted
+    let data;
+    try {
+        const response = await fetch(PI_URL, {
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        });
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+        data = await response.json();
+    } catch (err) {
+        console.error(`Could not reach the Pi (${err.message}). Make sure backend is running.`);
+        isChecking = false;
+        return;
+    }
+
+    const nextKey = buildTrackKey(data.track);
+    if (nextKey === lastTrackKey) {
+        isChecking = false;
+        return;
+    }
+
+    try {
+        // data.track will be null if the needle is lifted
         if (!data.track) {
-            rpcClient.user?.clearActivity();
+            await rpcClient.user.clearActivity();
+            lastTrackKey = nextKey;
             console.log('Needle lifted. Cleared Discord status.');
         } else {
-            const startTime = data.track.confirmedAt;
+            const parsedStart = Number(data.track.confirmedAt);
+            const startTime = Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : Date.now();
 
-            //build base payload without the end time
             const activityPayload = {
                 type: 2,
                 details: data.track.title,
                 state: data.track.album ? `${data.track.artist}` : `by ${data.track.artist}`,
                 largeImageKey: data.track.artworkUrl || 'vinyl_icon',
-                largeImageText: data.track.album,
                 startTimestamp: startTime,
             };
 
-            //only add the endTimestamp if duration actually exists
-            if (data.track.duration) {
-                activityPayload.endTimestamp = startTime + parseInt(data.track.duration, 10);
+            if (data.track.album) {
+                activityPayload.largeImageText = data.track.album;
             }
 
-            rpcClient.user?.setActivity(activityPayload);
+            const durationMs = parseInt(data.track.duration, 10);
+            if (Number.isFinite(durationMs) && durationMs > 0) {
+                activityPayload.endTimestamp = startTime + durationMs;
+            }
+
+            await rpcClient.user.setActivity(activityPayload);
+            lastTrackKey = nextKey;
             console.log(`Pushed to Discord: ${data.track.title} by ${data.track.artist}`);
         }
     } catch (err) {
-        console.error("Could not reach the Pi. Make sure backend is running.");
+        console.error(`Failed to update Discord activity: ${err.message}`);
+        await teardownClient();
+        scheduleReconnect('stale IPC connection');
+    } finally {
+        isChecking = false;
     }
 }
 
-rpcClient.on('ready', () => {
-    console.log(`Connected to Discord as ${rpcClient.user.username}`);
-    console.log('Polling turntable status from the network...');
-    setInterval(checkTurntable, 5000);
+async function connectDiscord() {
+    if (isConnecting) return;
+    isConnecting = true;
+
+    const client = new Client({ clientId: CLIENT_ID });
+    rpcClient = client;
+
+    client.on('ready', () => {
+        if (rpcClient !== client) return;
+        isConnecting = false;
+        isConnected = true;
+        reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
+        lastTrackKey = null;
+
+        console.log(`Connected to Discord as ${client.user.username}`);
+        console.log('Polling turntable status from the network...');
+
+        stopPolling();
+        checkTurntable();
+        pollTimer = setInterval(checkTurntable, POLL_INTERVAL_MS);
+    });
+
+    const handleDisconnect = (label) => {
+        if (rpcClient !== client) return;
+        isConnecting = false;
+        resetState();
+        scheduleReconnect(label);
+    };
+
+    client.on('disconnected', () => handleDisconnect('disconnected'));
+    client.on('close', () => handleDisconnect('connection closed'));
+    client.on('error', (err) => {
+        console.error(`Discord RPC error: ${err?.message || err}`);
+        handleDisconnect('RPC error');
+    });
+
+    try {
+        await client.login();
+    } catch (err) {
+        if (rpcClient === client) {
+            isConnecting = false;
+            console.error(`Discord login failed: ${err?.message || err}`);
+            await teardownClient();
+            scheduleReconnect('login failed');
+        }
+    }
+}
+
+process.on('SIGINT', async () => {
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+    await teardownClient();
+    process.exit(0);
 });
 
-rpcClient.login().catch(console.error);
+connectDiscord();
