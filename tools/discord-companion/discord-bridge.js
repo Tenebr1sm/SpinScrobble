@@ -3,8 +3,9 @@ require('dotenv').config();
 
 const CLIENT_ID = '1562650239486402630';
 const PI_URL = process.env.PI_URL;
-const POLL_INTERVAL_MS = 5000;
+const POLL_INTERVAL_MS = 3000;
 const FETCH_TIMEOUT_MS = 4000;
+const MAX_CONSECUTIVE_FETCH_ERRORS = 3;
 const INITIAL_RECONNECT_DELAY_MS = 5000;
 const MAX_RECONNECT_DELAY_MS = 30000;
 
@@ -20,6 +21,7 @@ let reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
 let isConnected = false;
 let isConnecting = false;
 let isChecking = false;
+let consecutiveFetchErrors = 0;
 let lastTrackKey = null;
 
 function stopPolling() {
@@ -33,6 +35,7 @@ function resetState() {
     stopPolling();
     isConnected = false;
     isChecking = false;
+    consecutiveFetchErrors = 0;
     lastTrackKey = null;
 }
 
@@ -67,7 +70,15 @@ function scheduleReconnect(reason) {
 
 function buildTrackKey(track) {
     if (!track) return '__NONE__';
-    return `${track.artist || ''}|${track.title || ''}|${track.album || ''}|${track.confirmedAt || ''}`;
+    return [
+        track.artist || '',
+        track.title || '',
+        track.album || '',
+        track.artworkUrl || '',
+        track.duration || '',
+        track.confirmedAt || '',
+        track.updatedAt || '',
+    ].join('|');
 }
 
 async function checkTurntable() {
@@ -83,8 +94,25 @@ async function checkTurntable() {
             throw new Error(`HTTP ${response.status}`);
         }
         data = await response.json();
+        consecutiveFetchErrors = 0;
     } catch (err) {
-        console.error(`Could not reach the Pi (${err.message}). Make sure backend is running.`);
+        consecutiveFetchErrors += 1;
+        console.error(
+            `Could not reach the Pi (${err.message}) [${consecutiveFetchErrors}/${MAX_CONSECUTIVE_FETCH_ERRORS}]. Make sure backend is running.`
+        );
+
+        if (consecutiveFetchErrors >= MAX_CONSECUTIVE_FETCH_ERRORS && lastTrackKey !== '__NONE__') {
+            try {
+                await rpcClient.user.clearActivity();
+                lastTrackKey = '__NONE__';
+                console.log('Pi unreachable. Cleared Discord status.');
+            } catch (ipcErr) {
+                console.error(`Failed to clear Discord activity: ${ipcErr.message}`);
+                await teardownClient();
+                scheduleReconnect('stale IPC connection');
+            }
+        }
+
         isChecking = false;
         return;
     }
@@ -124,7 +152,7 @@ async function checkTurntable() {
 
             await rpcClient.user.setActivity(activityPayload);
             lastTrackKey = nextKey;
-            console.log(`Pushed to Discord: ${data.track.title} by ${data.track.artist}`);
+            console.log(`Pushed to Discord: ${data.track.title} by ${data.track.artist}${data.track.album ? ` (${data.track.album})` : ''}`);
         }
     } catch (err) {
         console.error(`Failed to update Discord activity: ${err.message}`);
@@ -147,6 +175,7 @@ async function connectDiscord() {
         isConnecting = false;
         isConnected = true;
         reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS;
+        consecutiveFetchErrors = 0;
         lastTrackKey = null;
 
         console.log(`Connected to Discord as ${client.user.username}`);
