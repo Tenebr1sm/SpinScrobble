@@ -1,11 +1,19 @@
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
-import { ActivityIndicator, Card, Chip, Surface, Text } from 'react-native-paper';
+import { Image, Linking, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Card,
+  Divider,
+  Surface,
+  Text,
+  useTheme,
+} from 'react-native-paper';
 import { API_URL } from '../config';
 
 export default function RecommendationsBar({ track, expanded = false }) {
+  const theme = useTheme();
   const { width } = useWindowDimensions();
-  const useGrid = expanded && width >= 960;
+  const isWide = width >= 960;
   const [recommendations, setRecommendations] = useState([]);
   const [failedImages, setFailedImages] = useState({});
   const [loading, setLoading] = useState(false);
@@ -49,131 +57,131 @@ export default function RecommendationsBar({ track, expanded = false }) {
 
   if (!track) return null;
 
-  return (
-    <View>
-      <Text
-        variant="titleMedium"
-        style={{ marginBottom: 10, fontWeight: 'bold', textAlign: 'left' }}
-      >
-        Recommended Tracks
-      </Text>
+  const openRec = (rec) => {
+    const targetUrl =
+      rec.url ||
+      `https://www.last.fm/music/${encodeURIComponent(
+        rec.artist
+      )}/_/${encodeURIComponent(rec.title)}`;
+    Linking.openURL(targetUrl);
+  };
 
-      {loading ? (
-        <Card mode="contained" style={{ padding: 20, alignItems: 'center' }}>
-          <ActivityIndicator size="small" />
-        </Card>
-      ) : recommendations.length === 0 ? (
-        <Card mode="contained" style={{ padding: 14 }}>
-          <Text variant="bodySmall" style={{ textAlign: 'center' }}>
+  return (
+    <Card
+      mode="elevated"
+      style={{
+        padding: 8,
+        borderRadius: 16,
+        overflow: 'hidden',
+      }}
+    >
+      <Card.Title
+        title="Recommended Tracks"
+        subtitle={`Similar to ${track.title}`}
+        titleVariant="titleMedium"
+      />
+      <Divider />
+
+      <Card.Content style={{ paddingTop: 6, paddingBottom: 4, paddingHorizontal: 6 }}>
+        {loading ? (
+          <View style={{ paddingVertical: 28, alignItems: 'center' }}>
+            <ActivityIndicator size="small" />
+          </View>
+        ) : recommendations.length === 0 ? (
+          <Text
+            variant="bodySmall"
+            style={{ textAlign: 'center', paddingVertical: 22, opacity: 0.72 }}
+          >
             No similar track recommendations found on Last.fm.
           </Text>
-        </Card>
-      ) : (
-        (() => {
-          const cards = recommendations.map((rec, index) => {
-            const cardKey = `${rec.artist}-${rec.title}-${index}`;
-            const hasCover = Boolean(rec.artworkUrl) && !failedImages[cardKey];
-            const cardWidth = useGrid ? 140 : 165;
-            const artSize = useGrid ? 116 : 130;
+        ) : (
+          <ScrollView
+            style={{ maxHeight: expanded && isWide ? 470 : 250 }}
+            showsVerticalScrollIndicator={true}
+            contentContainerStyle={{ paddingVertical: 2 }}
+          >
+            {recommendations.map((rec, index) => {
+              const rowKey = `${rec.artist}-${rec.title}-${index}`;
+              const hasCover = Boolean(rec.artworkUrl) && !failedImages[rowKey];
 
-            return (
-              <Pressable
-                key={cardKey}
-                onPress={() => {
-                  const targetUrl =
-                    rec.url ||
-                    `https://www.last.fm/music/${encodeURIComponent(
-                      rec.artist
-                    )}/_/${encodeURIComponent(rec.title)}`;
-                  Linking.openURL(targetUrl);
-                }}
-                style={({ pressed, hovered }) => ({
-                  width: useGrid ? '31%' : cardWidth,
-                  minWidth: useGrid ? 132 : undefined,
-                  flexGrow: useGrid ? 1 : 0,
-                  transform: [
-                    { scale: pressed ? 0.96 : hovered ? 1.03 : 1 },
-                  ],
-                })}
-              >
-                <Card mode="contained" style={{ width: '100%', padding: 8 }}>
-                  {hasCover ? (
-                    <Card.Cover
-                      source={{ uri: rec.artworkUrl }}
-                      onError={() =>
-                        setFailedImages((prev) => ({ ...prev, [cardKey]: true }))
-                      }
-                      resizeMode="contain"
-                      style={{
-                        height: artSize,
-                        width: artSize,
-                        alignSelf: 'center',
-                        backgroundColor: 'transparent',
-                      }}
-                    />
-                  ) : (
-                    <Surface
-                      elevation={1}
-                      style={{
-                        height: artSize,
-                        width: artSize,
-                        alignSelf: 'center',
-                        justifyContent: 'center',
-                        alignItems: 'center',
-                        borderRadius: 8,
-                      }}
-                    >
-                      <Text variant="labelSmall">No Cover</Text>
-                    </Surface>
-                  )}
+              return (
+                <View key={rowKey}>
+                  <Pressable
+                    onPress={() => openRec(rec)}
+                    style={({ pressed, hovered }) => ({
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 10,
+                      paddingVertical: 7,
+                      paddingHorizontal: 8,
+                      borderRadius: 10,
+                      backgroundColor: pressed
+                        ? theme.colors.secondaryContainer
+                        : hovered
+                        ? theme.dark
+                          ? 'rgba(255,255,255,0.06)'
+                          : 'rgba(0,0,0,0.04)'
+                        : 'transparent',
+                    })}
+                  >
+                    {hasCover ? (
+                      <Image
+                        source={{ uri: rec.artworkUrl }}
+                        onError={() =>
+                          setFailedImages((prev) => ({ ...prev, [rowKey]: true }))
+                        }
+                        style={{
+                          width: 48,
+                          height: 48,
+                          borderRadius: 8,
+                          backgroundColor: theme.colors.surfaceVariant,
+                          flexShrink: 0,
+                        }}
+                      />
+                    ) : (
+                      <Surface
+                        elevation={1}
+                        style={{
+                          width: 48,
+                          height: 48,
+                          borderRadius: 8,
+                          justifyContent: 'center',
+                          alignItems: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Text variant="labelSmall" style={{ opacity: 0.6 }}>
+                          ♪
+                        </Text>
+                      </Surface>
+                    )}
 
-                  <Card.Content style={{ paddingHorizontal: 4, paddingTop: 10 }}>
-                    <Text
-                      variant="labelLarge"
-                      numberOfLines={1}
-                      style={{ fontWeight: 'bold', textAlign: 'center' }}
-                    >
-                      {rec.title}
-                    </Text>
-                    <Text
-                      variant="bodySmall"
-                      numberOfLines={1}
-                      style={{ marginTop: 2, textAlign: 'center' }}
-                    >
-                      {rec.artist}
-                    </Text>
-                  </Card.Content>
-                </Card>
-              </Pressable>
-            );
-          });
-
-          if (useGrid) {
-            return (
-              <View
-                style={{
-                  flexDirection: 'row',
-                  flexWrap: 'wrap',
-                  gap: 12,
-                  paddingVertical: 4,
-                }}
-              >
-                {cards}
-              </View>
-            );
-          }
-
-          return (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={true}
-              contentContainerStyle={{ gap: 12, paddingVertical: 6, paddingHorizontal: 4 }}
-            >
-              {cards}
-            </ScrollView>
-          );
-        })()
-      )}
-    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        variant="bodyMedium"
+                        numberOfLines={1}
+                        style={{ fontWeight: '600' }}
+                      >
+                        {rec.title}
+                      </Text>
+                      <Text
+                        variant="bodySmall"
+                        numberOfLines={1}
+                        style={{ opacity: 0.72, marginTop: 1 }}
+                      >
+                        {rec.artist}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  {index < recommendations.length - 1 ? (
+                    <Divider style={{ marginHorizontal: 10, opacity: 0.5 }} />
+                  ) : null}
+                </View>
+              );
+            })}
+          </ScrollView>
+        )}
+      </Card.Content>
+    </Card>
   );
 }

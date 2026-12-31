@@ -2,15 +2,22 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { API_URL } from '../config';
 
+function formatHistoryItem(entry) {
+  if (!entry) return entry;
+  if (entry.confirmedAt && typeof entry.confirmedAt === 'string') return entry;
+  const ts = Number(entry.confirmedAtMs || entry.confirmedAt);
+  return {
+    ...entry,
+    confirmedAt:
+      Number.isFinite(ts) && ts > 0
+        ? new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : '',
+  };
+}
+
 export function useTrackPoller() {
   const [track, setTrack] = useState(null);
-  const [history, setHistory] = useState(() => {
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      const saved = window.localStorage.getItem('spinscrobble_history');
-      return saved ? JSON.parse(saved) : [];
-    }
-    return [];
-  });
+  const [history, setHistory] = useState([]);
   const [connectionError, setConnectionError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [statusPhase, setStatusPhase] = useState('waiting'); // 'waiting' | 'detected' | 'playing'
@@ -21,11 +28,26 @@ export function useTrackPoller() {
   const transitionTimeoutRef = useRef(null);
   const detectedTimeoutRef = useRef(null);
 
-  useEffect(() => {
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.localStorage.setItem('spinscrobble_history', JSON.stringify(history));
+  const fetchHostHistory = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_URL}/api/app-state`);
+      if (!response.ok) return;
+      const data = await response.json();
+      if (Array.isArray(data?.history)) {
+        setHistory(data.history.map(formatHistoryItem));
+      }
+    } catch {
+      // Backend offline; keep current history in memory
     }
-  }, [history]);
+  }, []);
+
+  useEffect(() => {
+    fetchHostHistory();
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.addEventListener('focus', fetchHostHistory);
+      return () => window.removeEventListener('focus', fetchHostHistory);
+    }
+  }, [fetchHostHistory]);
 
   const showDetectedThenClean = useCallback((confirmedTrack) => {
     setTrack(confirmedTrack);
@@ -74,12 +96,9 @@ export function useTrackPoller() {
             minute: '2-digit',
           });
           const confirmedTrack = { ...incoming, confirmedAt, startedAt };
-          const historyEntry = {
-            ...confirmedTrack,
-            id: `${incomingKey}-${Date.now()}`,
-          };
 
-          setHistory((prevHistory) => [historyEntry, ...prevHistory]);
+          // Pull authoritative history from the host so PC & phone always match
+          fetchHostHistory();
 
           if (transitionTimeoutRef.current) {
             clearTimeout(transitionTimeoutRef.current);
@@ -106,10 +125,14 @@ export function useTrackPoller() {
               prev.album === incoming.album &&
               prev.artworkUrl === incoming.artworkUrl &&
               prev.duration === incoming.duration &&
+              prev.offsetSeconds === incoming.offsetSeconds &&
               prev.releaseDate === incoming.releaseDate &&
               prev.isCustomAlbum === incoming.isCustomAlbum &&
               prev.isCustomArtist === incoming.isCustomArtist &&
               prev.isCustomTitle === incoming.isCustomTitle &&
+              prev.discogsPressing?.id === incoming.discogsPressing?.id &&
+              prev.discogsPressing?.pressingLabel === incoming.discogsPressing?.pressingLabel &&
+              (prev.discogsPressings?.length || 0) === (incoming.discogsPressings?.length || 0) &&
               prev.startedAt === nextStartedAt
             ) {
               return prev;
@@ -123,11 +146,14 @@ export function useTrackPoller() {
               album: incoming.album,
               artworkUrl: incoming.artworkUrl,
               duration: incoming.duration,
+              offsetSeconds: incoming.offsetSeconds,
               releaseDate: incoming.releaseDate,
               albumOptions: incoming.albumOptions ?? prev.albumOptions,
               isCustomAlbum: incoming.isCustomAlbum,
               isCustomArtist: incoming.isCustomArtist,
               isCustomTitle: incoming.isCustomTitle,
+              discogsPressings: incoming.discogsPressings ?? prev.discogsPressings,
+              discogsPressing: incoming.discogsPressing ?? null,
               startedAt: nextStartedAt,
             };
           });
@@ -165,7 +191,14 @@ export function useTrackPoller() {
     });
   };
 
-  const clearHistory = () => setHistory([]);
+  const clearHistory = useCallback(async () => {
+    setHistory([]);
+    try {
+      await fetch(`${API_URL}/api/app-state/history`, { method: 'DELETE' });
+    } catch {
+      setSnackbarMessage('Could not clear host history');
+    }
+  }, []);
 
   const selectAlbumPreference = useCallback(async (targetTrack, option) => {
     if (!targetTrack || !option?.album) return false;
@@ -375,6 +408,35 @@ export function useTrackPoller() {
     }
   }, []);
 
+  const selectDiscogsPressing = useCallback(async (targetTrack, pressing) => {
+    if (!targetTrack || !pressing?.id) return false;
+    try {
+      const response = await fetch(`${API_URL}/api/discogs/select`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          artist: targetTrack.artist,
+          originalArtist: targetTrack.originalArtist || targetTrack.artist,
+          title: targetTrack.title,
+          originalTitle: targetTrack.originalTitle || targetTrack.title,
+          releaseId: pressing.id,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      if (data.track) {
+        setTrack((prev) => (prev ? { ...prev, ...data.track, confirmedAt: prev.confirmedAt } : prev));
+      }
+      setSnackbarMessage(`Pressing set: ${data.track?.discogsPressing?.pressingLabel || pressing.pressingLabel}`);
+      return true;
+    } catch {
+      setSnackbarMessage('Could not select Discogs pressing');
+      return false;
+    }
+  }, []);
+
   return {
     track,
     history,
@@ -391,6 +453,7 @@ export function useTrackPoller() {
     resetArtistPreference,
     selectTitlePreference,
     resetTitlePreference,
+    selectDiscogsPressing,
     snackbarMessage,
     setSnackbarMessage,
   };

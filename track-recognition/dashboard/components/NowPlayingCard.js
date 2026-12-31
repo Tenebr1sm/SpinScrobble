@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, View } from 'react-native';
 import { Button, Card, Chip, Divider, List, ProgressBar, Surface, Text, TextInput } from 'react-native-paper';
+import AudioVisualizer from './AudioVisualizer';
 
 const DEFAULT_DURATION_SECONDS = 210; // 3:30 fallback for vinyl tracks
 
@@ -13,6 +14,9 @@ function formatTime(totalSeconds) {
 export default function NowPlayingCard({
   track,
   isNewSongBannerVisible,
+  showVisualizer = true,
+  visualizerConfig,
+  sheepMode = false,
   onOpenDiscogs,
   onOpenLastFm,
   onSelectAlbum,
@@ -21,18 +25,21 @@ export default function NowPlayingCard({
   onResetArtist,
   onSelectTitle,
   onResetTitle,
+  onSelectDiscogsPressing,
 }) {
   const [imageFailed, setImageFailed] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [artistPickerOpen, setArtistPickerOpen] = useState(false);
   const [titlePickerOpen, setTitlePickerOpen] = useState(false);
+  const [discogsPickerOpen, setDiscogsPickerOpen] = useState(false);
   const [customAlbum, setCustomAlbum] = useState('');
   const [customArtist, setCustomArtist] = useState('');
   const [customTitle, setCustomTitle] = useState('');
   const [savingAlbum, setSavingAlbum] = useState(false);
   const [savingArtist, setSavingArtist] = useState(false);
   const [savingTitle, setSavingTitle] = useState(false);
+  const [savingDiscogs, setSavingDiscogs] = useState(false);
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
   // Intercept the raw duration from the backend
@@ -51,20 +58,29 @@ export default function NowPlayingCard({
     setImageFailed(false);
   }, [track?.artworkUrl]);
 
-  // Smooth fade-in and elapsed timer anchored to track.startedAt so refreshes keep progress
+  // Smooth fade-in and elapsed timer anchored to track.startedAt + Shazam offsetSeconds
+  // so refreshes keep progress and stay in sync with synced lyrics.
   useEffect(() => {
+    const baseOffset =
+      Number.isFinite(Number(track?.offsetSeconds)) && Number(track?.offsetSeconds) >= 0
+        ? Number(track.offsetSeconds)
+        : 0;
     const startMs =
       Number.isFinite(Number(track?.startedAt)) && Number(track?.startedAt) > 0
         ? Number(track.startedAt)
         : Date.now();
 
     const computeElapsed = () =>
-      Math.min(Math.max(0, Math.floor((Date.now() - startMs) / 1000)), totalDuration);
+      Math.min(
+        Math.max(0, Math.floor(baseOffset + (Date.now() - startMs) / 1000)),
+        totalDuration
+      );
 
     setElapsedSeconds(computeElapsed());
     setPickerOpen(false);
     setArtistPickerOpen(false);
     setTitlePickerOpen(false);
+    setDiscogsPickerOpen(false);
     setCustomAlbum('');
     setCustomArtist('');
     setCustomTitle('');
@@ -81,10 +97,20 @@ export default function NowPlayingCard({
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [track?.artist, track?.title, track?.startedAt, totalDuration, fadeAnim]);
+  }, [track?.artist, track?.title, track?.startedAt, track?.offsetSeconds, totalDuration, fadeAnim]);
 
   const progress = Math.min(elapsedSeconds / totalDuration, 1);
   const albumOptions = Array.isArray(track.albumOptions) ? track.albumOptions : [];
+  const discogsPressings = Array.isArray(track.discogsPressings) ? track.discogsPressings : [];
+  const isLambAlbum = /the lamb lies down on broadway/i.test(track?.album || '');
+
+  const handleChooseDiscogsPressing = async (pressing) => {
+    if (!onSelectDiscogsPressing || !pressing?.id) return;
+    setSavingDiscogs(true);
+    const ok = await onSelectDiscogsPressing(track, pressing);
+    setSavingDiscogs(false);
+    if (ok) setDiscogsPickerOpen(false);
+  };
 
   const handleChooseOption = async (option) => {
     if (!onSelectAlbum || !option?.album) return;
@@ -155,7 +181,13 @@ export default function NowPlayingCard({
     <Animated.View style={{ opacity: fadeAnim }}>
       <Card mode="elevated" style={{ padding: 12 }}>
         <Card.Title
-          title={isNewSongBannerVisible ? 'New Song Detected!' : 'Now Playing'}
+          title={
+            isNewSongBannerVisible
+              ? 'New Song Detected!'
+              : isLambAlbum
+              ? 'Now Playing · On Broadway'
+              : 'Now Playing'
+          }
           subtitle={
             track.confirmedAt ? `Scrobbled at ${track.confirmedAt}` : 'Track Confirmed'
           }
@@ -403,10 +435,10 @@ export default function NowPlayingCard({
                     setTitlePickerOpen(false);
                   }}
                 >
-                  {`${track.album}  ✎`}
+                  {`${track.album}${isLambAlbum ? ' 🐑' : ''}  ✎`}
                 </Chip>
               ) : (
-                <Chip compact>{track.album}</Chip>
+                <Chip compact>{`${track.album}${isLambAlbum ? ' 🐑' : ''}`}</Chip>
               )
             ) : onSelectAlbum ? (
               <Chip
@@ -425,6 +457,87 @@ export default function NowPlayingCard({
               <Chip compact>{track.releaseDate.slice(0, 4)}</Chip>
             ) : null}
           </View>
+
+          {discogsPressings.length > 0 ? (
+            <View style={{ marginTop: 8, alignItems: 'center' }}>
+              <Chip
+                compact
+                mode="outlined"
+                onPress={
+                  discogsPressings.length > 1 || onSelectDiscogsPressing
+                    ? () => {
+                        setDiscogsPickerOpen((prev) => !prev);
+                        setPickerOpen(false);
+                        setArtistPickerOpen(false);
+                        setTitlePickerOpen(false);
+                      }
+                    : undefined
+                }
+              >
+                {track.discogsPressing
+                  ? `Owned · ${track.discogsPressing.pressingLabel}${discogsPressings.length > 1 ? ' ▾' : ''}`
+                  : `In Collection (${discogsPressings.length} pressings) ▾`}
+              </Chip>
+            </View>
+          ) : null}
+
+          {discogsPickerOpen && discogsPressings.length > 0 ? (
+            <Surface
+              elevation={1}
+              style={{
+                width: '100%',
+                marginTop: 10,
+                padding: 10,
+                borderRadius: 10,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: 4,
+                }}
+              >
+                <Text variant="labelLarge" style={{ fontWeight: 'bold' }}>
+                  Select owned pressing
+                </Text>
+                <Pressable
+                  accessibilityLabel="Close pressing picker"
+                  onPress={() => setDiscogsPickerOpen(false)}
+                  style={{ paddingHorizontal: 6, paddingVertical: 2 }}
+                >
+                  <Text variant="labelLarge" style={{ opacity: 0.7 }}>
+                    ✕
+                  </Text>
+                </Pressable>
+              </View>
+              <Text variant="bodySmall" style={{ marginBottom: 6, opacity: 0.78 }}>
+                Shown on your dashboard and streamed to Discord status.
+              </Text>
+              {discogsPressings.map((pressing, idx) => {
+                const isSelected = Number(track.discogsPressing?.id) === Number(pressing.id);
+                return (
+                  <View key={`${pressing.id}-${idx}`}>
+                    <List.Item
+                      title={pressing.pressingLabel}
+                      description={pressing.catno ? `Cat#: ${pressing.catno}` : pressing.title}
+                      disabled={savingDiscogs}
+                      onPress={() => handleChooseDiscogsPressing(pressing)}
+                      right={() =>
+                        isSelected ? (
+                          <View style={{ justifyContent: 'center' }}>
+                            <Chip compact>Selected</Chip>
+                          </View>
+                        ) : null
+                      }
+                    />
+                    {idx < discogsPressings.length - 1 ? <Divider /> : null}
+                  </View>
+                );
+              })}
+            </Surface>
+          ) : null}
 
           {pickerOpen ? (
             <Surface
@@ -533,21 +646,42 @@ export default function NowPlayingCard({
 
           {/* Simulated Vinyl Playback Progress */}
           <View style={{ width: '100%', marginTop: 18 }}>
-            <ProgressBar progress={progress} />
+            <View style={{ width: '100%' }}>
+              <ProgressBar
+                progress={progress}
+                style={{ height: 6, borderRadius: 3 }}
+              />
+            </View>
             <View
               style={{
+                width: '100%',
                 flexDirection: 'row',
                 justifyContent: 'space-between',
-                marginTop: 6,
+                marginTop: 8,
               }}
             >
               <Text variant="labelSmall">{formatTime(elapsedSeconds)}</Text>
               <Text variant="labelSmall">{formatTime(totalDuration)}</Text>
             </View>
           </View>
+
+          {showVisualizer ? (
+            <View style={{ width: '100%', marginTop: 16 }}>
+              <AudioVisualizer
+                height={42}
+                styleMode={visualizerConfig?.style}
+                sensitivity={visualizerConfig?.sensitivity}
+                colorOverride={visualizerConfig?.color}
+                barCount={Math.min(visualizerConfig?.barCount || 16, 32)}
+                delaySeconds={visualizerConfig?.delaySeconds}
+                sheepMode={sheepMode}
+                showDb={visualizerConfig?.showDb !== false}
+              />
+            </View>
+          ) : null}
         </Card.Content>
 
-        <Card.Actions style={{ justifyContent: 'center', marginTop: 8 }}>
+        <Card.Actions style={{ justifyContent: 'center', marginTop: 12 }}>
           <Button mode="outlined" onPress={() => onOpenDiscogs(track)}>
             Discogs
           </Button>

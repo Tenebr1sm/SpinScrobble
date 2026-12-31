@@ -1,52 +1,26 @@
 import { View } from 'react-native';
-import { Button, SegmentedButtons, Text } from 'react-native-paper';
+import { Chip, Text } from 'react-native-paper';
 
-export default function HeaderControls({
-  isPolling,
-  onTogglePolling,
-  isDarkMode,
-  onToggleTheme,
-  activeTab,
-  onTabChange,
-  historyCount,
-}) {
+export default function HeaderControls({ isPolling, onResumePolling }) {
   return (
-    <>
+    <View style={{ marginBottom: 18, alignItems: 'center' }}>
       <Text
         variant="headlineMedium"
-        style={{ textAlign: 'center', marginBottom: 12, fontWeight: 'bold' }}
+        style={{ textAlign: 'center', fontWeight: 'bold' }}
       >
         SpinScrobble
       </Text>
 
-      <View
-        style={{
-          flexDirection: 'row',
-          justifyContent: 'center',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 8,
-          marginBottom: 16,
-        }}
-      >
-        <Button mode="contained-tonal" compact onPress={onTogglePolling}>
-          {isPolling ? 'Listening' : 'Not Listening'}
-        </Button>
-
-        <Button mode="contained-tonal" compact onPress={onToggleTheme}>
-          {isDarkMode ? 'Light Mode' : 'Dark Mode'}
-        </Button>
-      </View>
-
-      <SegmentedButtons
-        value={activeTab}
-        onValueChange={onTabChange}
-        style={{ marginBottom: 20 }}
-        buttons={[
-          { value: 'nowPlaying', label: 'Now Playing' },
-          { value: 'history', label: `History (${historyCount})` },
-        ]}
-      />
-    </>
+      {!isPolling ? (
+        <Chip
+          compact
+          mode="outlined"
+          onPress={onResumePolling}
+          style={{ marginTop: 8 }}
+        >
+          Polling paused • Tap to resume
+        </Chip>
+      ) : null}
+    </View>
   );
 }
