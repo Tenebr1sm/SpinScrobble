@@ -38,7 +38,15 @@ function getPreferredAlbum(artist, title) {
 function setPreferredAlbum(
   artist,
   title,
-  { album = null, preferredArtist = null, preferredTitle = null, releaseDate = null, artworkUrl = null, duration = null }
+  {
+    album = null,
+    preferredArtist = null,
+    preferredTitle = null,
+    preferredDiscogsId = null,
+    releaseDate = null,
+    artworkUrl = null,
+    duration = null,
+  }
 ) {
   if (!artist || !title) return null;
 
@@ -53,8 +61,12 @@ function setPreferredAlbum(
     preferredTitle !== null
       ? String(preferredTitle).trim() || null
       : existing.preferredTitle || null;
+  const nextDiscogsId =
+    preferredDiscogsId !== null
+      ? Number(preferredDiscogsId) || null
+      : existing.preferredDiscogsId || null;
 
-  if (!nextAlbum && !nextArtist && !nextTitle) return null;
+  if (!nextAlbum && !nextArtist && !nextTitle && !nextDiscogsId) return null;
 
   const entry = {
     artist: artist.trim(),
@@ -62,6 +74,7 @@ function setPreferredAlbum(
     album: nextAlbum,
     preferredArtist: nextArtist,
     preferredTitle: nextTitle,
+    preferredDiscogsId: nextDiscogsId,
     releaseDate: releaseDate !== null ? releaseDate || null : existing.releaseDate || null,
     artworkUrl: artworkUrl !== null ? artworkUrl || null : existing.artworkUrl || null,
     duration: duration !== null ? Number(duration) || null : existing.duration || null,
@@ -83,6 +96,8 @@ function clearPreferredField(artist, title, field) {
     existing.preferredArtist = null;
   } else if (field === 'title') {
     existing.preferredTitle = null;
+  } else if (field === 'discogs') {
+    existing.preferredDiscogsId = null;
   } else if (field === 'album') {
     existing.album = null;
     existing.releaseDate = null;
@@ -94,7 +109,7 @@ function clearPreferredField(artist, title, field) {
     return null;
   }
 
-  if (!existing.album && !existing.preferredArtist && !existing.preferredTitle) {
+  if (!existing.album && !existing.preferredArtist && !existing.preferredTitle && !existing.preferredDiscogsId) {
     delete preferences[key];
     savePreferences();
     return null;

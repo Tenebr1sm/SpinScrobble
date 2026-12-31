@@ -10,6 +10,8 @@ const {
     normalizeYearDate
 } = require('./metadata-enricher.js');
 const { getPreferredAlbum } = require('./album-preferences.js');
+const { addHistoryEntry } = require('./state-store.js');
+const { findMatchingPressings, enrichPressingDetails } = require('./discogs-client.js');
 const lastfmArtwork = require('./last-fm/fetchLastFmArtwork');
 
 const validator = new SongValidator({
@@ -41,7 +43,22 @@ function cleanMetadata(str) {
               .trim();
 }
 
-async function processSample(filePath, capturedAt) {
+function computeLiveOffsetSeconds(rawOffset, sampleDurationSec, durationMs = null) {
+    const base = Number(rawOffset);
+    if (!Number.isFinite(base)) return null;
+    const sampleLead =
+        Number.isFinite(Number(sampleDurationSec)) && Number(sampleDurationSec) > 0
+            ? Number(sampleDurationSec)
+            : 0;
+    // Shazam's match offset points to the start of the clip while capturedAt is the end.
+    let live = Math.max(0, base) + sampleLead;
+    if (Number.isFinite(Number(durationMs)) && Number(durationMs) > 0) {
+        live = Math.min(live, Number(durationMs) / 1000);
+    }
+    return Math.round(live * 10) / 10;
+}
+
+async function processSample(filePath, capturedAt, sampleDurationSec = null) {
     console.log('\n================================');
     console.log('File:', path.basename(filePath));
 
@@ -130,21 +147,41 @@ async function processSample(filePath, capturedAt) {
             finalArtworkUrl = lfmAlbumArt || caaArt || getArtworkUrl(track, artworkUrl);
         }
 
+        const resolvedDuration =
+            chosen.duration ??
+            musicBrainz?.duration ??
+            itunes?.duration ??
+            track.spotify?.duration_ms ??
+            track.apple_music?.durationInMillis ??
+            validDuration ??
+            null;
+
+        const resolvedAlbum = cleanMetadata(chosen.album) ?? null;
+        const resolvedArtist = preferred?.preferredArtist || track.artist;
+        const discogsPressings = findMatchingPressings({
+            artist: resolvedArtist,
+            originalArtist: track.artist,
+            album: resolvedAlbum,
+        });
+        let discogsPressing = null;
+        if (discogsPressings.length > 0) {
+            const preferredMatch = preferred?.preferredDiscogsId
+                ? discogsPressings.find((p) => Number(p.id) === Number(preferred.preferredDiscogsId))
+                : null;
+            const picked = preferredMatch || (discogsPressings.length === 1 ? discogsPressings[0] : null);
+            if (picked) {
+                discogsPressing = await enrichPressingDetails(picked);
+            }
+        }
+
         currentTrack = {
-            artist: preferred?.preferredArtist || track.artist,
+            artist: resolvedArtist,
             originalArtist: track.artist,
             title: preferred?.preferredTitle || track.title,
             originalTitle: track.title,
-            album: cleanMetadata(chosen.album) ?? null,
+            album: resolvedAlbum,
             artworkUrl: finalArtworkUrl ?? null,
-            duration:
-                chosen.duration ??
-                musicBrainz?.duration ??
-                itunes?.duration ??
-                track.spotify?.duration_ms ??
-                track.apple_music?.durationInMillis ??
-                validDuration ??
-                null,
+            duration: resolvedDuration,
             releaseDate:
                 chosen.releaseDate ??
                 musicBrainz?.releaseDate ??
@@ -164,8 +201,18 @@ async function processSample(filePath, capturedAt) {
             isCustomAlbum: Boolean(preferred?.album),
             isCustomArtist: Boolean(preferred?.preferredArtist),
             isCustomTitle: Boolean(preferred?.preferredTitle),
+            discogsPressings,
+            discogsPressing,
+            offsetSeconds: computeLiveOffsetSeconds(
+                track.offset_seconds,
+                sampleDurationSec,
+                resolvedDuration
+            ),
             confirmedAt: capturedAt
         }; // update the current track for the dashboard
+
+        // Record history on the host so every device sees it (even if no browser was open)
+        addHistoryEntry(currentTrack);
 
         console.log('\n*** NEW CONFIRMED TRACK ***');
         console.log(`${currentTrack.artist} - ${currentTrack.title}`);
@@ -194,6 +241,19 @@ async function processSample(filePath, capturedAt) {
         difference: validation.difference
     });
 
+    if (validation.accepted && currentTrack) {
+        return {
+            ...validation,
+            trackDurationMs: currentTrack.duration ?? null,
+            offsetSeconds:
+                computeLiveOffsetSeconds(
+                    track.offset_seconds,
+                    sampleDurationSec,
+                    currentTrack.duration
+                ) ?? currentTrack.offsetSeconds ?? null
+        };
+    }
+
     return validation;
 }
 
@@ -214,6 +274,8 @@ function updateCurrentTrackAlbum({
     isCustomAlbum,
     isCustomArtist,
     isCustomTitle,
+    discogsPressings,
+    discogsPressing,
 }) {
     if (!currentTrack) return null;
     const baseArtist = (currentTrack.originalArtist || currentTrack.artist).toLowerCase();
@@ -241,6 +303,8 @@ function updateCurrentTrackAlbum({
         isCustomAlbum: isCustomAlbum !== undefined ? isCustomAlbum : currentTrack.isCustomAlbum,
         isCustomArtist: isCustomArtist !== undefined ? isCustomArtist : currentTrack.isCustomArtist,
         isCustomTitle: isCustomTitle !== undefined ? isCustomTitle : currentTrack.isCustomTitle,
+        discogsPressings: discogsPressings !== undefined ? discogsPressings : currentTrack.discogsPressings,
+        discogsPressing: discogsPressing !== undefined ? discogsPressing : currentTrack.discogsPressing,
         updatedAt: Date.now(),
     };
     return currentTrack;
