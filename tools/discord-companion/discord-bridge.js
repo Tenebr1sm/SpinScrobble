@@ -76,6 +76,9 @@ function buildTrackKey(track) {
         track.album || '',
         track.artworkUrl || '',
         track.duration || '',
+        track.offsetSeconds || '',
+        track.discogsPressing?.id || '',
+        track.discogsPressing?.pressingLabel || '',
         track.confirmedAt || '',
         track.updatedAt || '',
     ].join('|');
@@ -98,14 +101,14 @@ async function checkTurntable() {
     } catch (err) {
         consecutiveFetchErrors += 1;
         console.error(
-            `Could not reach the Pi (${err.message}) [${consecutiveFetchErrors}/${MAX_CONSECUTIVE_FETCH_ERRORS}]. Make sure backend is running.`
+            `Could not reach the host (${err.message}) [${consecutiveFetchErrors}/${MAX_CONSECUTIVE_FETCH_ERRORS}]. Make sure backend is running.`
         );
 
         if (consecutiveFetchErrors >= MAX_CONSECUTIVE_FETCH_ERRORS && lastTrackKey !== '__NONE__') {
             try {
                 await rpcClient.user.clearActivity();
                 lastTrackKey = '__NONE__';
-                console.log('Pi unreachable. Cleared Discord status.');
+                console.log('Host unreachable. Cleared Discord status.');
             } catch (ipcErr) {
                 console.error(`Failed to clear Discord activity: ${ipcErr.message}`);
                 await teardownClient();
@@ -131,7 +134,11 @@ async function checkTurntable() {
             console.log('Needle lifted. Cleared Discord status.');
         } else {
             const parsedStart = Number(data.track.confirmedAt);
-            const startTime = Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : Date.now();
+            const rawStart = Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : Date.now();
+            const parsedOffset = Number(data.track.offsetSeconds);
+            const offsetMs =
+                Number.isFinite(parsedOffset) && parsedOffset > 0 ? Math.round(parsedOffset * 1000) : 0;
+            const startTime = Math.max(0, rawStart - offsetMs);
 
             const activityPayload = {
                 type: 2,
@@ -141,8 +148,14 @@ async function checkTurntable() {
                 startTimestamp: startTime,
             };
 
-            if (data.track.album) {
-                activityPayload.largeImageText = data.track.album;
+            if (data.track.album || data.track.discogsPressing?.pressingLabel) {
+                const pressing = data.track.discogsPressing?.pressingLabel;
+                const combined = pressing
+                    ? data.track.album
+                        ? `${data.track.album} — ${pressing}`
+                        : pressing
+                    : data.track.album;
+                activityPayload.largeImageText = combined.slice(0, 128);
             }
 
             const durationMs = parseInt(data.track.duration, 10);
@@ -152,7 +165,10 @@ async function checkTurntable() {
 
             await rpcClient.user.setActivity(activityPayload);
             lastTrackKey = nextKey;
-            console.log(`Pushed to Discord: ${data.track.title} by ${data.track.artist}${data.track.album ? ` (${data.track.album})` : ''}`);
+            const pressingSuffix = data.track.discogsPressing?.pressingLabel
+                ? ` [${data.track.discogsPressing.pressingLabel}]`
+                : '';
+            console.log(`Pushed to Discord: ${data.track.title} by ${data.track.artist}${data.track.album ? ` (${data.track.album})` : ''}${pressingSuffix}`);
         }
     } catch (err) {
         console.error(`Failed to update Discord activity: ${err.message}`);
