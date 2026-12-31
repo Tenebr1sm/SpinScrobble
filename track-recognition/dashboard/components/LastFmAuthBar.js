@@ -6,6 +6,9 @@ export default function LastFmAuthBar({
   username,
   configured = true,
   authLoading,
+  waitingForApproval = false,
+  controlHeight = 40,
+  fontSize = 13,
   onLogin,
   onOpenSettings,
 }) {
@@ -25,9 +28,9 @@ export default function LastFmAuthBar({
           flexDirection: 'row',
           alignItems: 'center',
           gap: 8,
-          height: 36,
-          paddingHorizontal: 12,
-          borderRadius: 18,
+          height: controlHeight,
+          paddingHorizontal: 14,
+          borderRadius: controlHeight / 2,
           borderWidth: 1,
           borderColor: theme.dark
             ? 'rgba(255,255,255,0.2)'
@@ -50,7 +53,7 @@ export default function LastFmAuthBar({
             backgroundColor: '#4ade80',
           }}
         />
-        <Text variant="labelMedium" numberOfLines={1} style={{ maxWidth: 150 }}>
+        <Text numberOfLines={1} style={{ fontSize, fontWeight: '500', maxWidth: 160 }}>
           {username}
         </Text>
       </Pressable>
@@ -61,13 +64,13 @@ export default function LastFmAuthBar({
     <Button
       mode="contained-tonal"
       compact
-      disabled={authLoading}
+      disabled={authLoading || waitingForApproval}
       onPress={onLogin}
-      style={{ borderRadius: 18 }}
-      contentStyle={{ height: 34, paddingHorizontal: 4 }}
-      labelStyle={{ fontSize: 12, marginVertical: 0 }}
+      style={{ borderRadius: controlHeight / 2 }}
+      contentStyle={{ height: controlHeight - 2, paddingHorizontal: 8 }}
+      labelStyle={{ fontSize, marginVertical: 0 }}
     >
-      Connect Last.fm
+      {waitingForApproval ? 'Waiting for approval...' : 'Connect Last.fm'}
     </Button>
   );
 }

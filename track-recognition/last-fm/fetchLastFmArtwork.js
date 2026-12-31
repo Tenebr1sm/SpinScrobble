@@ -3,6 +3,7 @@ require('dotenv').config();
 const axios = require('axios');
 const { isDeprioritizedAlbum } = require('../metadata-enricher');
 const { normalizeText } = require('../track-utils');
+const { buildPublicLastFmRequest, isLastFmConfigured } = require('./client-config');
 
 const DEFAULT_PLACEHOLDER_HASH = '2a96cbd8b46e442fc41c2b86b821562f';
 
@@ -20,18 +21,18 @@ function extractBestCover(images) {
 }
 
 async function fetchLastFmAlbumArtwork(artist, album, apiKey = process.env.LASTFM_API_KEY) {
-  if (!artist || !album || !apiKey) return null;
+  if (!artist || !album || (!apiKey && !isLastFmConfigured())) return null;
 
   try {
-    const res = await axios.get('https://ws.audioscrobbler.com/2.0/', {
-      params: {
-        method: 'album.getInfo',
-        artist,
-        album,
-        api_key: apiKey,
-        autocorrect: 1,
-        format: 'json',
-      },
+    const req = buildPublicLastFmRequest({
+      method: 'album.getInfo',
+      artist,
+      album,
+      api_key: apiKey,
+      autocorrect: 1,
+    });
+    const res = await axios.get(req.url, {
+      params: req.params,
       timeout: 4500,
     });
 
@@ -44,16 +45,18 @@ async function fetchLastFmAlbumArtwork(artist, album, apiKey = process.env.LASTF
 }
 
 async function fetchLastFmArtwork(artist, track, apiKey = process.env.LASTFM_API_KEY) {
+  if (!apiKey && !isLastFmConfigured()) return {};
+
   try {
-    const infoRes = await axios.get('https://ws.audioscrobbler.com/2.0/', {
-      params: {
-        method: 'track.getInfo',
-        artist,
-        track,
-        api_key: apiKey,
-        autocorrect: 1,
-        format: 'json',
-      },
+    const infoReq = buildPublicLastFmRequest({
+      method: 'track.getInfo',
+      artist,
+      track,
+      api_key: apiKey,
+      autocorrect: 1,
+    });
+    const infoRes = await axios.get(infoReq.url, {
+      params: infoReq.params,
       timeout: 8000,
     });
     
@@ -68,15 +71,15 @@ async function fetchLastFmArtwork(artist, track, apiKey = process.env.LASTFM_API
     //if compilation/twofer, try to fetch the original album using track.search
     if (isCompilation) {
         try {
-            const searchRes = await axios.get('https://ws.audioscrobbler.com/2.0/', {
-                params: {
-                    method: 'track.search',
-                    track: track,
-                    artist: artist,
-                    api_key: apiKey,
-                    format: 'json',
-                    limit: 5 //fetch a few results to find the non-compilation one
-                },
+            const searchReq = buildPublicLastFmRequest({
+              method: 'track.search',
+              track,
+              artist,
+              api_key: apiKey,
+              limit: 5,
+            });
+            const searchRes = await axios.get(searchReq.url, {
+                params: searchReq.params,
                 timeout: 4000,
             });
 
@@ -89,14 +92,14 @@ async function fetchLastFmArtwork(artist, track, apiKey = process.env.LASTFM_API
                 }
 
                 //fetch info for this specific search result
-                 const specificInfoRes = await axios.get('https://ws.audioscrobbler.com/2.0/', {
-                    params: {
-                        method: 'track.getInfo',
-                        artist: result.artist,
-                        track: result.name,
-                        api_key: apiKey,
-                        format: 'json'
-                    },
+                 const specificReq = buildPublicLastFmRequest({
+                   method: 'track.getInfo',
+                   artist: result.artist,
+                   track: result.name,
+                   api_key: apiKey,
+                 });
+                 const specificInfoRes = await axios.get(specificReq.url, {
+                    params: specificReq.params,
                     timeout: 4000,
                  });
                  

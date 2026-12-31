@@ -1,14 +1,13 @@
 const axios = require('axios');
 const { generateSignature } = require('./signature');
 const { getSession } = require('./session-store');
+const { getRelayUrl, isRelayMode } = require('./client-config');
 require('dotenv').config();
 
-const API_KEY = process.env.LASTFM_API_KEY;
 const API_URL = 'https://ws.audioscrobbler.com/2.0/';
 
 /**
  * Triggers the "Listening Now" status on the user's Last.fm profile.
- * Call this immediately when the audio API identifies a song.
  */
 async function setNowPlaying(artist, track, album = '') {
   const { sessionKey } = getSession();
@@ -17,12 +16,29 @@ async function setNowPlaying(artist, track, album = '') {
     return;
   }
 
+  if (isRelayMode()) {
+    try {
+      await axios.post(
+        `${getRelayUrl()}/now-playing`,
+        { sk: sessionKey, artist, track, album: album || undefined },
+        { timeout: 8000 }
+      );
+      console.log(`[Last.fm] Now Playing: ${track} by ${artist}`);
+    } catch (err) {
+      console.error(
+        '[Last.fm] Now Playing Error:',
+        err.response?.data?.message || err.response?.data?.error || err.message
+      );
+    }
+    return;
+  }
+
   const params = {
     method: 'track.updateNowPlaying',
-    api_key: API_KEY,
+    api_key: process.env.LASTFM_API_KEY,
     sk: sessionKey,
-    artist: artist,
-    track: track,
+    artist,
+    track,
   };
 
   if (album) params.album = album;
@@ -42,9 +58,8 @@ async function setNowPlaying(artist, track, album = '') {
 }
 
 /**
- * Permanently logs a track to the user's database.
- * Call this ONLY after the song has finished playing, or after 4 minutes.
- * @param {number} startTimestamp - The exact UTC UNIX timestamp of when the song STARTED playing.
+ * Logs a track scrobble to the user's Last.fm history.
+ * @param {number} startTimestamp - UTC UNIX timestamp (seconds) when the song started.
  */
 async function scrobbleTrack(artist, track, startTimestamp, album = '') {
   const { sessionKey } = getSession();
@@ -53,12 +68,35 @@ async function scrobbleTrack(artist, track, startTimestamp, album = '') {
     return;
   }
 
+  if (isRelayMode()) {
+    try {
+      await axios.post(
+        `${getRelayUrl()}/scrobble`,
+        {
+          sk: sessionKey,
+          artist,
+          track,
+          timestamp: startTimestamp,
+          album: album || undefined,
+        },
+        { timeout: 8000 }
+      );
+      console.log(`[Last.fm] Successfully scrobbled: ${track} by ${artist}`);
+    } catch (err) {
+      console.error(
+        '[Last.fm] Scrobble Error:',
+        err.response?.data?.message || err.response?.data?.error || err.message
+      );
+    }
+    return;
+  }
+
   const params = {
     method: 'track.scrobble',
-    api_key: API_KEY,
+    api_key: process.env.LASTFM_API_KEY,
     sk: sessionKey,
-    artist: artist,
-    track: track,
+    artist,
+    track,
     timestamp: startTimestamp,
   };
 
