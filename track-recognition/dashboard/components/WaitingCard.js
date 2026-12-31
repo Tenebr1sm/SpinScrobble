@@ -1,10 +1,14 @@
 import { View } from 'react-native';
 import { ActivityIndicator, Button, Card, Chip, ProgressBar, Text } from 'react-native-paper';
+import AudioVisualizer from './AudioVisualizer';
 
 export default function WaitingCard({
   loading,
   isPolling,
   connectionError,
+  showVisualizer = true,
+  visualizerConfig,
+  sheepMode = false,
   onRetry,
 }) {
   return (
@@ -44,6 +48,21 @@ export default function WaitingCard({
         {isPolling && !connectionError ? (
           <View style={{ width: '60%' }}>
             <ProgressBar indeterminate />
+          </View>
+        ) : null}
+
+        {showVisualizer && !connectionError ? (
+          <View style={{ width: '85%', marginTop: 14 }}>
+            <AudioVisualizer
+              height={34}
+              styleMode={visualizerConfig?.style}
+              sensitivity={visualizerConfig?.sensitivity}
+              colorOverride={visualizerConfig?.color}
+              barCount={Math.min(visualizerConfig?.barCount || 16, 32)}
+              delaySeconds={visualizerConfig?.delaySeconds}
+              sheepMode={sheepMode}
+              showDb={visualizerConfig?.showDb !== false}
+            />
           </View>
         ) : null}
       </Card.Content>
