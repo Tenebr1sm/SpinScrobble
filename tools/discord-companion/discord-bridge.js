@@ -79,9 +79,43 @@ function buildTrackKey(track) {
         track.offsetSeconds || '',
         track.discogsPressing?.id || '',
         track.discogsPressing?.pressingLabel || '',
+        track.discogsPressing?.url || '',
         track.confirmedAt || '',
         track.updatedAt || '',
     ].join('|');
+}
+
+function getDiscogsButtonUrl(track) {
+    const directUrl = typeof track?.discogsPressing?.url === 'string'
+        ? track.discogsPressing.url.trim()
+        : '';
+    if (/^https?:\/\//i.test(directUrl) && directUrl.length <= 512) {
+        return directUrl;
+    }
+
+    const artistName = String(track?.artist || '').trim();
+    const rawAlbum = String(track?.album || '').trim();
+    if (!artistName && !rawAlbum && !track?.title) return null;
+
+    // Match numbered/subtitled self-titled albums (e.g. "Peter Gabriel 1: Car") on Discogs
+    const escapedArtist = artistName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const isSelfTitledVariant =
+        artistName &&
+        rawAlbum &&
+        (new RegExp(`^${escapedArtist}\\s*(?:(?:[1-9]|i{1,3}|iv|vi{0,3})\\s*)?[:\\-–—(]`, 'i').test(rawAlbum) ||
+            new RegExp(`^${escapedArtist}\\s+(?:[1-9]|i{1,3}|iv|vi{0,3})$`, 'i').test(rawAlbum));
+
+    const yearHint = isSelfTitledVariant && track?.releaseDate
+        ? ` ${String(track.releaseDate).slice(0, 4)}`
+        : '';
+    const query = rawAlbum
+        ? isSelfTitledVariant
+            ? `${artistName}${yearHint}`
+            : `${artistName} ${rawAlbum}`
+        : `${artistName} ${track.title || ''}`;
+
+    const searchUrl = `https://www.discogs.com/search/?q=${encodeURIComponent(query.trim())}&type=release`;
+    return searchUrl.length <= 512 ? searchUrl : null;
 }
 
 async function checkTurntable() {
@@ -161,6 +195,11 @@ async function checkTurntable() {
             const durationMs = parseInt(data.track.duration, 10);
             if (Number.isFinite(durationMs) && durationMs > 0) {
                 activityPayload.endTimestamp = startTime + durationMs;
+            }
+
+            const discogsUrl = getDiscogsButtonUrl(data.track);
+            if (discogsUrl) {
+                activityPayload.buttons = [{ label: 'View on Discogs', url: discogsUrl }];
             }
 
             await rpcClient.user.setActivity(activityPayload);
