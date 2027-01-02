@@ -1,7 +1,7 @@
 const axios = require('axios');
 const { normalizeText } = require('./track-utils.js');
 
-const MB_USER_AGENT = 'SpinScrobble/1.0.0 ( https://github.com/Tenebr1sm/SpinScrobble )';
+const MB_USER_AGENT = 'SpinScrobbler/1.0.0 ( https://github.com/Tenebr1sm/SpinScrobbler )';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
 
@@ -66,9 +66,17 @@ function compareDatesAsc(a, b) {
   return dateA.localeCompare(dateB);
 }
 
+function normalizeArtistKey(name) {
+  return normalizeText(name, false)
+    .replace(/,/g, ' ')
+    .replace(/\s*&\s*/g, ' and ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function isSameArtist(artistA, artistB) {
-  const normA = normalizeText(artistA, false);
-  const normB = normalizeText(artistB, false);
+  const normA = normalizeArtistKey(artistA);
+  const normB = normalizeArtistKey(artistB);
   if (!normA || !normB) return false;
   return normA === normB || normA.includes(normB) || normB.includes(normA);
 }
@@ -288,6 +296,65 @@ async function fetchCoverArtArchiveUrl(releaseGroupId) {
   }
 }
 
+function findParentSuiteInResults(results, artist, title) {
+  const targetTitle = normalizeText(title, true);
+  if (!targetTitle || targetTitle.length < 3) return null;
+
+  const matches = [];
+  for (const item of results) {
+    if (!isSameArtist(item.artistName, artist)) continue;
+    const rawName = (item.trackName || '').trim();
+    const duration = Number(item.trackTimeMillis) || 0;
+    // Suites are long multi-part pieces (>= 7 min)
+    if (duration < 420000) continue;
+
+    const parenMatch = rawName.match(/^([^([]+?)\s*[\(\[]([^)\]]+)[\)\]]/);
+    if (!parenMatch) continue;
+
+    const baseSuiteTitle = parenMatch[1].trim();
+    const inner = parenMatch[2];
+    if (!baseSuiteTitle || normalizeText(baseSuiteTitle, true) === targetTitle) continue;
+
+    // Require genuine multi-part list (at least 2 roman numeral markers or >= 3 delimited parts)
+    const romanMatches = inner.match(/(?:^|[,;/\s])(?:i{1,3}|iv|vi{0,3}|ix|x)\.\s/gi) || [];
+    const parts = inner.split(/[,;/]/).map((p) => p.trim()).filter(Boolean);
+    if (romanMatches.length < 2 && parts.length < 3) continue;
+
+    const containsMovement = parts.some((part) => {
+      const cleanedPart = part
+        .replace(/^(?:i{1,3}|iv|vi{0,3}|ix|x|pt\.?\s*\d+|part\s*\d+)[.):\s]+/i, '')
+        .replace(/\s*[\(\[].*?[\)\]]\s*/g, '')
+        .trim();
+      const normPart = normalizeText(cleanedPart, true);
+      return normPart === targetTitle;
+    });
+
+    if (!containsMovement) continue;
+
+    const album = (item.collectionName || '').trim() || null;
+    const artwork100 = item.artworkUrl100 || null;
+    const artworkUrl = artwork100
+      ? artwork100.replace(/\/\d+x\d+bb\.(jpg|png)$/i, '/600x600bb.$1')
+      : null;
+
+    matches.push({
+      suiteTitle: baseSuiteTitle,
+      album,
+      releaseDate: normalizeYearDate(item.releaseDate),
+      duration,
+      artworkUrl,
+      isCompilation: isLikelyCompilation(album),
+      isTwofer: isLikelyTwofer(album),
+      isLive: /\blive\b/i.test(`${rawName} ${album || ''}`),
+      isAlbum: true,
+      source: 'itunes-suite',
+    });
+  }
+
+  if (matches.length === 0) return null;
+  return sortReleaseCandidates(matches)[0];
+}
+
 async function fetchItunesMetadata({ artist, title }) {
   if (!artist || !title) return null;
 
@@ -300,12 +367,14 @@ async function fetchItunesMetadata({ artist, title }) {
       params: {
         term: `${artist} ${title}`,
         entity: 'song',
-        limit: 10,
+        limit: 12,
       },
       timeout: 4000,
     });
 
     const results = Array.isArray(res.data?.results) ? res.data.results : [];
+    const parentSuite = findParentSuiteInResults(results, artist, title);
+
     const matching = results
       .filter((item) => isSameArtist(item.artistName, artist) && isSameTitle(item.trackName, title))
       .map((item) => {
@@ -327,13 +396,15 @@ async function fetchItunesMetadata({ artist, title }) {
         };
       });
 
-    if (matching.length === 0) {
+    if (matching.length === 0 && !parentSuite) {
       setCached(itunesCache, cacheKey, null);
       return null;
     }
 
     const sorted = deduplicateReleaseCandidates(matching);
-    const best = { ...sorted[0], releases: sorted.slice(0, 6) };
+    const best = sorted[0]
+      ? { ...sorted[0], releases: sorted.slice(0, 6), parentSuite }
+      : { album: null, releaseDate: null, duration: null, artworkUrl: null, releases: [], parentSuite };
     setCached(itunesCache, cacheKey, best);
     return best;
   } catch (err) {
@@ -412,7 +483,7 @@ function chooseAlbumAndArtwork({ shazamAlbum, shazamArtwork, lastFm, musicBrainz
       album: preferred.album,
       releaseDate: preferred.releaseDate || matchedOpt?.releaseDate || null,
       releaseGroupId: matchedOpt?.releaseGroupId || null,
-      artworkUrl: preferred.artworkUrl || matchedOpt?.artworkUrl || null,
+      artworkUrl: preferred.preferredArtworkUrl || preferred.artworkUrl || matchedOpt?.artworkUrl || null,
       duration: preferred.duration || matchedOpt?.duration || null,
       source: 'preferred',
       isCustomPreference: true,
@@ -421,7 +492,7 @@ function chooseAlbumAndArtwork({ shazamAlbum, shazamArtwork, lastFm, musicBrainz
   }
 
   const winning = albumOptions[0] || null;
-  let artworkUrl = winning?.artworkUrl || null;
+  let artworkUrl = preferred?.preferredArtworkUrl || winning?.artworkUrl || null;
 
   // If the winning album doesn't have matching artwork yet, only borrow from
   // non-compilation, non-twofer fallbacks (leave null so caller can query
@@ -442,9 +513,65 @@ function chooseAlbumAndArtwork({ shazamAlbum, shazamArtwork, lastFm, musicBrainz
     artworkUrl,
     duration: winning?.duration || null,
     source: winning?.source || null,
-    isCustomPreference: false,
+    isCustomPreference: Boolean(preferred?.preferredArtworkUrl),
     albumOptions,
   };
+}
+
+function cleanAlbumForArtworkSearch(album) {
+  if (!album || typeof album !== 'string') return '';
+  return album
+    .replace(/\s*[\(\[].*?(deluxe|remaster|edition|version|expanded|anniversary|bonus|reissue|mono|stereo|mix|super).*?[\)\]]\s*/gi, ' ')
+    .replace(/\s*-\s*.*?(deluxe|remaster|edition|version|expanded|anniversary|bonus|reissue).*$/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function fetchItunesAlbumCovers({ artist, album, limit = 12 }) {
+  const cleanAlbum = cleanAlbumForArtworkSearch(album);
+  const query = [artist, cleanAlbum || album].filter(Boolean).join(' ').trim();
+  if (!query) return [];
+
+  const cacheKey = `covers:${normalizeText(query, false)}`;
+  const cached = getCached(itunesCache, cacheKey);
+  if (cached !== undefined) return cached;
+
+  try {
+    const res = await axios.get('https://itunes.apple.com/search', {
+      params: {
+        term: query,
+        entity: 'album',
+        limit,
+      },
+      timeout: 4500,
+    });
+
+    const results = Array.isArray(res.data?.results) ? res.data.results : [];
+    const seen = new Set();
+    const covers = [];
+
+    for (const item of results) {
+      if (artist && item.artistName && !isSameArtist(item.artistName, artist)) continue;
+      const artwork100 = item.artworkUrl100 || null;
+      if (!artwork100) continue;
+      const url = artwork100.replace(/\/\d+x\d+bb\.(jpg|png)$/i, '/600x600bb.$1');
+      if (seen.has(url)) continue;
+      seen.add(url);
+
+      covers.push({
+        url,
+        label: (item.collectionName || album || 'Album').trim(),
+        year: normalizeYearDate(item.releaseDate)?.slice(0, 4) || null,
+        source: 'itunes',
+      });
+    }
+
+    setCached(itunesCache, cacheKey, covers);
+    return covers;
+  } catch (err) {
+    console.warn(`[iTunes] Album cover search failed: ${err.message}`);
+    return [];
+  }
 }
 
 module.exports = {
@@ -453,6 +580,7 @@ module.exports = {
   isDeprioritizedAlbum,
   fetchMusicBrainzMetadata,
   fetchItunesMetadata,
+  fetchItunesAlbumCovers,
   fetchCoverArtArchiveUrl,
   chooseAlbumAndArtwork,
   normalizeYearDate,

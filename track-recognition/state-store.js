@@ -106,7 +106,7 @@ function updateSettings(patch) {
   if (!patch || typeof patch !== 'object') return state.settings;
 
   const next = { ...state.settings };
-  for (const key of ['isDarkMode', 'widgets', 'appearance', 'visualizer', 'lyricsMode']) {
+  for (const key of ['isDarkMode', 'widgets', 'appearance', 'visualizer', 'lyricsMode', 'collapseSuites']) {
     if (patch[key] === undefined) continue;
     if (patch[key] && typeof patch[key] === 'object' && !Array.isArray(patch[key])) {
       next[key] = { ...(next[key] || {}), ...patch[key] };

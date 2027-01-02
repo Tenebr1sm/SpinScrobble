@@ -394,6 +394,8 @@ export default function App() {
     resetArtistPreference,
     selectTitlePreference,
     resetTitlePreference,
+    selectArtworkPreference,
+    resetArtworkPreference,
     selectDiscogsPressing,
     snackbarMessage,
     setSnackbarMessage,
@@ -460,6 +462,7 @@ export default function App() {
   const [lyricsCollapsed, setLyricsCollapsed] = useState(false);
   const [sheepMode, setSheepMode] = useState(false);
   const [lyricsMode, setLyricsMode] = useState('synced');
+  const [collapseSuites, setCollapseSuites] = useState(true);
   const hostHydratedRef = useRef(false);
   const syncTimerRef = useRef(null);
   const lastLambToastRef = useRef(null);
@@ -531,6 +534,9 @@ export default function App() {
         if (s.lyricsMode === 'plain' || s.lyricsMode === 'synced') {
           setLyricsMode(s.lyricsMode);
         }
+        if (typeof s.collapseSuites === 'boolean') {
+          setCollapseSuites(s.collapseSuites);
+        }
       } catch {
         // Backend offline; keep defaults in memory
       } finally {
@@ -559,6 +565,7 @@ export default function App() {
           appearance,
           visualizer: visualizerConfig,
           lyricsMode,
+          collapseSuites,
         }),
       }).catch(() => {});
     }, 180);
@@ -566,7 +573,7 @@ export default function App() {
     return () => {
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     };
-  }, [isDarkMode, widgets, appearance, visualizerConfig, lyricsMode]);
+  }, [isDarkMode, widgets, appearance, visualizerConfig, lyricsMode, collapseSuites]);
 
   useEffect(() => {
     const isLamb = /the lamb lies down on broadway/i.test(track?.album || '');
@@ -666,9 +673,27 @@ export default function App() {
       Linking.openURL(targetTrack.discogsPressing.url);
       return;
     }
-    const query = `${targetTrack.artist} ${targetTrack.album || targetTrack.title}`;
+    const artistName = String(targetTrack.artist || '').trim();
+    const rawAlbum = String(targetTrack.album || '').trim();
+    // Collapse numbered/subtitled self-titled names like "Peter Gabriel 1: Car" to
+    // "Peter Gabriel" for Discogs search without changing displayed/scrobbled titles.
+    const escapedArtist = artistName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const isSelfTitledVariant =
+      artistName &&
+      rawAlbum &&
+      (new RegExp(`^${escapedArtist}\\s*(?:(?:[1-9]|i{1,3}|iv|vi{0,3})\\s*)?[:\\-–—(]`, 'i').test(rawAlbum) ||
+        new RegExp(`^${escapedArtist}\\s+(?:[1-9]|i{1,3}|iv|vi{0,3})$`, 'i').test(rawAlbum));
+    const searchAlbum = isSelfTitledVariant ? artistName : rawAlbum;
+    const yearHint = isSelfTitledVariant && targetTrack.releaseDate
+      ? ` ${String(targetTrack.releaseDate).slice(0, 4)}`
+      : '';
+    const query = searchAlbum
+      ? isSelfTitledVariant
+        ? `${artistName}${yearHint}`
+        : `${artistName} ${searchAlbum}`
+      : `${artistName} ${targetTrack.title}`;
     const url = `https://www.discogs.com/search/?q=${encodeURIComponent(
-      query
+      query.trim()
     )}&type=release`;
     Linking.openURL(url);
   };
@@ -709,20 +734,31 @@ export default function App() {
       settings={{ icon: () => null }}
     >
       <Surface style={{ flex: 1 }}>
-        {/* Dynamic Blurred Album Cover Background */}
+        {/* Dynamic Blurred Album Cover Background (isolated GPU layer so visualizer never re-blurs it) */}
         {track?.artworkUrl && !isWaitingScreen && bgOpacityValue > 0 ? (
-          <ImageBackground
-            source={{ uri: track.artworkUrl }}
-            blurRadius={bgBlurRadius}
+          <View
+            pointerEvents="none"
             style={{
-              position: 'absolute',
+              position: Platform.OS === 'web' ? 'fixed' : 'absolute',
               top: 0,
               left: 0,
               right: 0,
               bottom: 0,
+              overflow: 'hidden',
+              zIndex: 0,
               opacity: bgOpacityValue,
+              transform: [{ translateZ: 0 }],
             }}
-          />
+          >
+            <ImageBackground
+              source={{ uri: track.artworkUrl }}
+              blurRadius={bgBlurRadius}
+              style={{
+                width: '100%',
+                height: '100%',
+              }}
+            />
+          </View>
         ) : null}
 
         <SafeAreaView style={{ flex: 1 }}>
@@ -990,6 +1026,8 @@ export default function App() {
                       onResetArtist={resetArtistPreference}
                       onSelectTitle={selectTitlePreference}
                       onResetTitle={resetTitlePreference}
+                      onSelectArtwork={selectArtworkPreference}
+                      onResetArtwork={resetArtworkPreference}
                       onSelectDiscogsPressing={selectDiscogsPressing}
                     />
                   </View>
@@ -1039,6 +1077,12 @@ export default function App() {
                   showVisualizer={showCardVisualizer}
                   visualizerConfig={visualizerConfig}
                   sheepMode={sheepMode}
+                  lastFmLoggedIn={loggedIn}
+                  lastFmUsername={username}
+                  lastFmConfigured={configured}
+                  lastFmAuthLoading={authLoading}
+                  lastFmWaiting={waitingForApproval}
+                  onLastFmLogin={login}
                   onRetry={refreshTrack}
                 />
               )}
@@ -1091,6 +1135,8 @@ export default function App() {
             onToggleTheme={() => setIsDarkMode((prev) => !prev)}
             isPolling={isPolling}
             onTogglePolling={togglePolling}
+            collapseSuites={collapseSuites}
+            onToggleCollapseSuites={() => setCollapseSuites((prev) => !prev)}
             lastFmLoggedIn={loggedIn}
             lastFmUsername={username}
             lastFmConfigured={configured}

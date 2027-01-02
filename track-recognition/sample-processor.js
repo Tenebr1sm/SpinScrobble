@@ -1,7 +1,7 @@
 const path = require('path');
 const { recognizeWithShazam } = require('./shazam-client.js');
 const { SongValidator } = require('./song-validator.js');
-const { scrobbleToFm } = require('./lastfm-client.js');
+const lastfm = require('./last-fm');
 const {
     fetchMusicBrainzMetadata,
     fetchItunesMetadata,
@@ -10,7 +10,7 @@ const {
     normalizeYearDate
 } = require('./metadata-enricher.js');
 const { getPreferredAlbum } = require('./album-preferences.js');
-const { addHistoryEntry } = require('./state-store.js');
+const { addHistoryEntry, getAppState } = require('./state-store.js');
 const { findMatchingPressings, enrichPressingDetails } = require('./discogs-client.js');
 const lastfmArtwork = require('./last-fm/fetchLastFmArtwork');
 
@@ -19,7 +19,93 @@ const validator = new SongValidator({
         timecodeTolerance: 12
 });
 
+const NOW_PLAYING_REFRESH_MS = 4 * 60 * 1000;
+// Wait past one 45s re-check + 15s confirmation cycle before submitting to Last.fm
+// so brief Shazam mis-identifications (like a live version blip) never get scrobbled.
+const SCROBBLE_DELAY_MS = 65 * 1000;
+const MIN_SCROBBLE_DELAY_MS = 20 * 1000;
+const DIFFERENT_TRACK_GRACE_MS = 25 * 1000;
+
 let currentTrack = null;
+let activeSuiteKey = null;
+let activeSuiteStartedAt = 0;
+let lastNowPlayingSentAt = 0;
+let pendingScrobble = null;
+let lastDifferentTrackAt = 0;
+
+function resetSuiteTracking() {
+    activeSuiteKey = null;
+    activeSuiteStartedAt = 0;
+    lastNowPlayingSentAt = 0;
+}
+
+function cancelPendingScrobble(reason = 'replaced') {
+    if (!pendingScrobble) return;
+    clearTimeout(pendingScrobble.timer);
+    console.log(
+        `[Last.fm] Cancelled pending scrobble (${reason}): ${pendingScrobble.title} by ${pendingScrobble.artist}`
+    );
+    pendingScrobble = null;
+}
+
+function computeScrobbleDelayMs(durationMs) {
+    const dur = Number(durationMs);
+    if (Number.isFinite(dur) && dur > 0 && dur < SCROBBLE_DELAY_MS * 2) {
+        return Math.max(MIN_SCROBBLE_DELAY_MS, Math.round(dur * 0.5));
+    }
+    return SCROBBLE_DELAY_MS;
+}
+
+async function flushPendingScrobble() {
+    if (!pendingScrobble) return;
+
+    // If Shazam just flagged a possible different track (match 1/2), hold off briefly
+    // so the next confirmation check can cancel this scrobble if it really changed.
+    const msSinceDifferent = Date.now() - lastDifferentTrackAt;
+    if (msSinceDifferent < DIFFERENT_TRACK_GRACE_MS) {
+        const deferMs = DIFFERENT_TRACK_GRACE_MS - msSinceDifferent + 2000;
+        pendingScrobble.timer = setTimeout(flushPendingScrobble, deferMs);
+        return;
+    }
+
+    const entry = pendingScrobble;
+    pendingScrobble = null;
+    try {
+        await lastfm.scrobbleTrack(
+            entry.artist,
+            entry.title,
+            entry.startedAtSec,
+            entry.album ?? ''
+        );
+    } catch (e) {
+        console.error('Last.fm scrobble failed:', e);
+    }
+}
+
+function scheduleScrobble(trackObj, capturedAt) {
+    cancelPendingScrobble('new track confirmed');
+    const delayMs = computeScrobbleDelayMs(trackObj.duration);
+    const delaySec = Math.round(delayMs / 1000);
+    console.log(
+        `[Last.fm] Holding scrobble for ${delaySec}s to verify match: ${trackObj.title} by ${trackObj.artist}`
+    );
+    pendingScrobble = {
+        artist: trackObj.artist,
+        title: trackObj.title,
+        album: trackObj.album ?? '',
+        startedAtSec: Math.floor((Number(capturedAt) || Date.now()) / 1000),
+        timer: setTimeout(flushPendingScrobble, delayMs),
+    };
+}
+
+function maybeRefreshNowPlaying(trackObj) {
+    if (!trackObj?.artist || !trackObj?.title) return;
+    const now = Date.now();
+    if (now - lastNowPlayingSentAt < NOW_PLAYING_REFRESH_MS) return;
+    lastNowPlayingSentAt = now;
+    const durationSec = Number(trackObj.duration) > 0 ? Math.round(Number(trackObj.duration) / 1000) : null;
+    lastfm.setNowPlaying(trackObj.artist, trackObj.title, trackObj.album ?? '', durationSec);
+}
 
 function getArtworkUrl(track, lastFmArtworkUrl = null) {
     const appleArtwork = track.apple_music?.artwork?.url;
@@ -105,7 +191,12 @@ async function processSample(filePath, capturedAt, sampleDurationSec = null) {
 
     const validation = validator.process(track, capturedAt);
 
+    if (!validation.accepted && validation.reason === 'Different track detected') {
+        lastDifferentTrackAt = Date.now();
+    }
+
     if (validation.accepted && validation.newTrack) {
+        lastDifferentTrackAt = 0;
         // Fetch Last.fm, MusicBrainz, and iTunes metadata in parallel on confirmation
         const [lastFmData, musicBrainz, itunes] = await Promise.all([
             lastfmArtwork.fetchLastFmArtwork(track.artist, track.title),
@@ -126,17 +217,59 @@ async function processSample(filePath, capturedAt, sampleDurationSec = null) {
         const parsedDuration = parseInt(duration, 10);
         const validDuration = (parsedDuration > 0) ? parsedDuration : null;
 
+        const shouldCollapseSuites = getAppState()?.settings?.collapseSuites !== false;
+        const parentSuite = shouldCollapseSuites ? itunes?.parentSuite || null : null;
+
+        if (parentSuite) {
+            const suiteKey = `${track.artist.toLowerCase()}|${parentSuite.suiteTitle.toLowerCase()}`;
+            const withinSameSuite =
+                activeSuiteKey === suiteKey &&
+                capturedAt - activeSuiteStartedAt < (parentSuite.duration || 1800000) + 60000;
+
+            if (withinSameSuite && currentTrack) {
+                console.log(`Continuing multi-part suite: ${currentTrack.artist} - ${currentTrack.title} (${track.title})`);
+                maybeRefreshNowPlaying(currentTrack);
+                return {
+                    ...validation,
+                    newTrack: false,
+                    reason: 'Track still confirmed',
+                    trackDurationMs: currentTrack.duration ?? null,
+                    offsetSeconds: null,
+                };
+            }
+
+            activeSuiteKey = suiteKey;
+            activeSuiteStartedAt = capturedAt;
+            track = {
+                ...track,
+                title: parentSuite.suiteTitle,
+                album: cleanMetadata(parentSuite.album) ?? parentSuite.album ?? track.album,
+            };
+        } else {
+            resetSuiteTracking();
+        }
+
         const preferred = getPreferredAlbum(track.artist, track.title);
         const chosen = chooseAlbumAndArtwork({
             shazamAlbum: track.album ?? track.apple_music?.albumName ?? track.apple_music?.album ?? null,
             shazamArtwork: getArtworkUrl(track, null),
             lastFm: { artworkUrl, albumName },
             musicBrainz,
-            itunes,
+            itunes: parentSuite
+                ? {
+                    album: parentSuite.album,
+                    releaseDate: parentSuite.releaseDate,
+                    duration: parentSuite.duration,
+                    artworkUrl: parentSuite.artworkUrl,
+                    isCompilation: parentSuite.isCompilation,
+                    isTwofer: parentSuite.isTwofer,
+                    releases: [parentSuite, ...(itunes?.releases || [])],
+                }
+                : itunes,
             preferred
         });
 
-        let finalArtworkUrl = chosen.artworkUrl;
+        let finalArtworkUrl = preferred?.preferredArtworkUrl || chosen.artworkUrl;
         if (!finalArtworkUrl && chosen.album) {
             // Try matching artwork specifically for the chosen original album
             // before falling back to a compilation/twofer cover.
@@ -148,6 +281,7 @@ async function processSample(filePath, capturedAt, sampleDurationSec = null) {
         }
 
         const resolvedDuration =
+            parentSuite?.duration ??
             chosen.duration ??
             musicBrainz?.duration ??
             itunes?.duration ??
@@ -201,13 +335,16 @@ async function processSample(filePath, capturedAt, sampleDurationSec = null) {
             isCustomAlbum: Boolean(preferred?.album),
             isCustomArtist: Boolean(preferred?.preferredArtist),
             isCustomTitle: Boolean(preferred?.preferredTitle),
+            isCustomArtwork: Boolean(preferred?.preferredArtworkUrl),
             discogsPressings,
             discogsPressing,
-            offsetSeconds: computeLiveOffsetSeconds(
-                track.offset_seconds,
-                sampleDurationSec,
-                resolvedDuration
-            ),
+            offsetSeconds: parentSuite
+                ? 0
+                : computeLiveOffsetSeconds(
+                    track.offset_seconds,
+                    sampleDurationSec,
+                    resolvedDuration
+                ),
             confirmedAt: capturedAt
         }; // update the current track for the dashboard
 
@@ -217,16 +354,27 @@ async function processSample(filePath, capturedAt, sampleDurationSec = null) {
         console.log('\n*** NEW CONFIRMED TRACK ***');
         console.log(`${currentTrack.artist} - ${currentTrack.title}`);
 
+        lastNowPlayingSentAt = Date.now();
+        const durationSec =
+            Number(currentTrack.duration) > 0
+                ? Math.round(Number(currentTrack.duration) / 1000)
+                : null;
         try {
-            await scrobbleToFm(
+            await lastfm.setNowPlaying(
                 currentTrack.artist,
                 currentTrack.title,
-                currentTrack.album ?? ''
+                currentTrack.album ?? '',
+                durationSec
             );
         } catch (e) {
-            console.error('Last.fm submission failed: ', e);
+            console.error('Last.fm Now Playing failed: ', e);
         }
+        scheduleScrobble(currentTrack, capturedAt);
 
+    } else if (validation.accepted && !validation.newTrack && currentTrack) {
+        lastDifferentTrackAt = 0;
+        // Keep Last.fm's "Now Playing" alive during long tracks/epics (expires after ~10 min)
+        maybeRefreshNowPlaying(currentTrack);
     }
 
     console.log('Validation result:');
@@ -245,8 +393,9 @@ async function processSample(filePath, capturedAt, sampleDurationSec = null) {
         return {
             ...validation,
             trackDurationMs: currentTrack.duration ?? null,
-            offsetSeconds:
-                computeLiveOffsetSeconds(
+            offsetSeconds: activeSuiteKey
+                ? null
+                : computeLiveOffsetSeconds(
                     track.offset_seconds,
                     sampleDurationSec,
                     currentTrack.duration
@@ -274,6 +423,7 @@ function updateCurrentTrackAlbum({
     isCustomAlbum,
     isCustomArtist,
     isCustomTitle,
+    isCustomArtwork,
     discogsPressings,
     discogsPressing,
 }) {
@@ -303,11 +453,26 @@ function updateCurrentTrackAlbum({
         isCustomAlbum: isCustomAlbum !== undefined ? isCustomAlbum : currentTrack.isCustomAlbum,
         isCustomArtist: isCustomArtist !== undefined ? isCustomArtist : currentTrack.isCustomArtist,
         isCustomTitle: isCustomTitle !== undefined ? isCustomTitle : currentTrack.isCustomTitle,
+        isCustomArtwork: isCustomArtwork !== undefined ? isCustomArtwork : currentTrack.isCustomArtwork,
         discogsPressings: discogsPressings !== undefined ? discogsPressings : currentTrack.discogsPressings,
         discogsPressing: discogsPressing !== undefined ? discogsPressing : currentTrack.discogsPressing,
         updatedAt: Date.now(),
     };
+
+    // Keep any queued (not-yet-submitted) Last.fm scrobble aligned with user edits
+    if (pendingScrobble) {
+        pendingScrobble.artist = currentTrack.artist;
+        pendingScrobble.title = currentTrack.title;
+        pendingScrobble.album = currentTrack.album ?? '';
+    }
+
     return currentTrack;
 }
 
-module.exports = { processSample, getCurrentTrack, updateCurrentTrackAlbum };
+module.exports = {
+    processSample,
+    getCurrentTrack,
+    updateCurrentTrackAlbum,
+    resetSuiteTracking,
+    cancelPendingScrobble,
+};

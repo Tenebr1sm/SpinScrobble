@@ -7,8 +7,9 @@ const { getSession, setSession, clearSession } = require('./last-fm/session-stor
 const { buildPublicLastFmRequest, isLastFmConfigured } = require('./last-fm/client-config');
 const lastfmArtwork = require('./last-fm/fetchLastFmArtwork');
 const lastfm = require('./last-fm');
-const { fetchCoverArtArchiveUrl, fetchItunesMetadata } = require('./metadata-enricher');
-const { setPreferredAlbum, clearPreferredField } = require('./album-preferences');
+const { fetchCoverArtArchiveUrl, fetchItunesMetadata, fetchItunesAlbumCovers } = require('./metadata-enricher');
+const { getPreferredAlbum, setPreferredAlbum, clearPreferredField } = require('./album-preferences');
+const { searchLyricsCandidates } = require('./lyrics-client');
 const {
   getAppState,
   updateSettings,
@@ -21,7 +22,13 @@ const {
   findMatchingPressings,
   enrichPressingDetails,
 } = require('./discogs-client');
-const { processSample, getCurrentTrack, updateCurrentTrackAlbum } = require('./sample-processor');
+const {
+  processSample,
+  getCurrentTrack,
+  updateCurrentTrackAlbum,
+  resetSuiteTracking,
+  cancelPendingScrobble,
+} = require('./sample-processor');
 
 const app = express();
 const port = 3000;
@@ -170,6 +177,8 @@ app.post('/api/state', (req, res) => {
     turntableState = state;
     if (state === 'NEEDLE_LIFTED') {
       isTrackClearedByLift = true;
+      resetSuiteTracking();
+      cancelPendingScrobble('needle lifted');
     }
   }
   res.json({ status: 'ok', turntableState });
@@ -182,129 +191,25 @@ function sanitizeLastFmText(str) {
   return str.replace(/\u0131/g, 'i').replace(/\u0130/g, 'I');
 }
 
-// Cache LRCLIB lookups in memory so repeat dashboard refreshes don't re-hit LRCLIB
-const lyricsCache = new Map();
-const LYRICS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const LYRICS_CACHE_MAX = 100;
-const LRCLIB_USER_AGENT = 'SpinScrobble/1.0.0 ( https://github.com/Tenebr1sm/SpinScrobble )';
-
-function getCachedLyrics(key) {
-  const entry = lyricsCache.get(key);
-  if (!entry) return undefined;
-  if (Date.now() - entry.storedAt > LYRICS_CACHE_TTL_MS) {
-    lyricsCache.delete(key);
-    return undefined;
-  }
-  return entry.value;
-}
-
-function setCachedLyrics(key, value) {
-  if (lyricsCache.size >= LYRICS_CACHE_MAX) {
-    const oldestKey = lyricsCache.keys().next().value;
-    if (oldestKey !== undefined) lyricsCache.delete(oldestKey);
-  }
-  lyricsCache.set(key, { value, storedAt: Date.now() });
-}
-
-function formatLyricsPayload(item) {
-  if (!item) {
-    return {
+// Route to fetch multi-source plain + synced lyrics (LRCLIB, NetEase, lyrics.ovh) with ranked candidates
+app.get('/api/lyrics', async (req, res) => {
+  const { artist = '', title = '', album = '', duration = '' } = req.query;
+  try {
+    const payload = await searchLyricsCandidates({ artist, title, album, duration });
+    return res.json(payload);
+  } catch (err) {
+    console.warn(`[Lyrics] Lookup unavailable: ${err.message}`);
+    return res.json({
       found: false,
       instrumental: false,
       plainLyrics: null,
       syncedLyrics: null,
-    };
-  }
-  return {
-    found: Boolean(item.instrumental || item.plainLyrics || item.syncedLyrics),
-    instrumental: Boolean(item.instrumental),
-    plainLyrics: item.plainLyrics || null,
-    syncedLyrics: item.syncedLyrics || null,
-    trackName: item.trackName || null,
-    artistName: item.artistName || null,
-    albumName: item.albumName || null,
-  };
-}
-
-// Route to fetch optional plain + synced lyrics via LRCLIB (free, no API key)
-app.get('/api/lyrics', async (req, res) => {
-  const { artist, title, album = '', duration = '' } = req.query;
-  if (!artist || !title) {
-    return res.json(formatLyricsPayload(null));
-  }
-
-  const cacheKey = `${String(artist).trim().toLowerCase()}|${String(title).trim().toLowerCase()}|${String(album).trim().toLowerCase()}`;
-  const cached = getCachedLyrics(cacheKey);
-  if (cached !== undefined) {
-    return res.json(cached);
-  }
-
-  const parsedDuration = Number(duration);
-  // Accept ms (> 10000) or seconds
-  const durationSec =
-    Number.isFinite(parsedDuration) && parsedDuration > 0
-      ? Math.round(parsedDuration > 10000 ? parsedDuration / 1000 : parsedDuration)
-      : null;
-
-  try {
-    // 1. Exact lookup using artist, track, optional album & duration
-    const params = {
-      artist_name: String(artist).trim(),
-      track_name: String(title).trim(),
-    };
-    if (album && String(album).trim()) params.album_name = String(album).trim();
-    if (durationSec) params.duration = durationSec;
-
-    const exactRes = await axios.get('https://lrclib.net/api/get', {
-      params,
-      headers: { 'User-Agent': LRCLIB_USER_AGENT },
-      timeout: 5000,
-      validateStatus: (status) => status === 200 || status === 404,
+      source: null,
+      sourceLabel: null,
+      accuracy: null,
+      id: null,
+      candidates: [],
     });
-
-    if (exactRes.status === 200 && exactRes.data) {
-      const payload = formatLyricsPayload(exactRes.data);
-      setCachedLyrics(cacheKey, payload);
-      return res.json(payload);
-    }
-
-    // 2. Fallback search when album/duration differ on vinyl pressings
-    const searchRes = await axios.get('https://lrclib.net/api/search', {
-      params: {
-        artist_name: String(artist).trim(),
-        track_name: String(title).trim(),
-      },
-      headers: { 'User-Agent': LRCLIB_USER_AGENT },
-      timeout: 5000,
-    });
-
-    const candidates = Array.isArray(searchRes.data) ? searchRes.data : [];
-    let best = null;
-    if (candidates.length > 0) {
-      candidates.sort((a, b) => {
-        const score = (item) => {
-          let s = 0;
-          if (item.syncedLyrics) s += 4;
-          else if (item.plainLyrics) s += 2;
-          else if (item.instrumental) s += 1;
-          if (durationSec && Number(item.duration) > 0) {
-            const diff = Math.abs(Number(item.duration) - durationSec);
-            if (diff <= 10) s += 3;
-            else if (diff <= 25) s += 1;
-          }
-          return s;
-        };
-        return score(b) - score(a);
-      });
-      best = candidates[0];
-    }
-
-    const payload = formatLyricsPayload(best);
-    setCachedLyrics(cacheKey, payload);
-    return res.json(payload);
-  } catch (err) {
-    console.warn(`[LRCLIB] Lyrics lookup unavailable: ${err.message}`);
-    return res.json(formatLyricsPayload(null));
   }
 });
 
@@ -644,7 +549,106 @@ app.delete('/api/app-state/history', (req, res) => {
   res.json({ status: 'ok', history: [] });
 });
 
-// Save a preferred album, artist, and/or title override for a track so future spins & scrobbles use the user's choice
+// Fetch alternate album cover candidates (iTunes albums, Cover Art Archive, owned Discogs pressings, & cached options)
+app.get('/api/artwork-options', async (req, res) => {
+  const current = getCurrentTrack();
+  const artist = String(req.query.artist || current?.originalArtist || current?.artist || '').trim();
+  const album = String(req.query.album || current?.album || '').trim();
+  const title = String(req.query.title || current?.originalTitle || current?.title || '').trim();
+
+  if (!artist && !album) {
+    return res.json({ options: [] });
+  }
+
+  const options = [];
+  const seen = new Set();
+  const pushOption = (opt) => {
+    const rawUrl = typeof opt?.url === 'string' ? opt.url.trim() : '';
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return;
+    const key = rawUrl.replace(/^http:\/\//i, 'https://');
+    if (seen.has(key)) return;
+    seen.add(key);
+    options.push({
+      url: rawUrl,
+      label: opt.label || album || 'Cover',
+      year: opt.year || null,
+      source: opt.source || 'cover',
+    });
+  };
+
+  // 1. Owned Discogs pressings (if any match the active track)
+  if (current && Array.isArray(current.discogsPressings)) {
+    for (const p of current.discogsPressings) {
+      if (p?.coverImage) {
+        pushOption({
+          url: p.coverImage,
+          label: p.pressingLabel || p.title || 'Owned pressing',
+          year: p.year ? String(p.year) : null,
+          source: 'discogs',
+        });
+      }
+    }
+  }
+
+  // 2. Gather iTunes album search + Cover Art Archive lookups in parallel
+  const albumOpts = Array.isArray(current?.albumOptions) ? current.albumOptions : [];
+  const caaTargets = albumOpts
+    .filter((opt) => opt?.releaseGroupId)
+    .slice(0, 4);
+
+  const [itunesCovers, caaResults, lfmAlbumArt] = await Promise.all([
+    fetchItunesAlbumCovers({ artist, album: album || title, limit: 12 }),
+    Promise.all(
+      caaTargets.map(async (opt) => {
+        const url = await fetchCoverArtArchiveUrl(opt.releaseGroupId);
+        return url
+          ? {
+              url,
+              label: opt.album || album || 'Original release',
+              year: opt.releaseDate ? opt.releaseDate.slice(0, 4) : null,
+              source: 'musicbrainz',
+            }
+          : null;
+      })
+    ),
+    artist && album ? lastfmArtwork.fetchLastFmAlbumArtwork(artist, album) : Promise.resolve(null),
+  ]);
+
+  // Put Cover Art Archive & clean iTunes studio albums first so original covers are easy to spot
+  for (const caa of caaResults) {
+    if (caa) pushOption(caa);
+  }
+  const cleanItunes = itunesCovers.filter(
+    (c) => !/\b(deluxe|expanded|anniversary|collector|super\s+deluxe|bonus|edition|live)\b/i.test(c.label)
+  );
+  const otherItunes = itunesCovers.filter(
+    (c) => /\b(deluxe|expanded|anniversary|collector|super\s+deluxe|bonus|edition|live)\b/i.test(c.label)
+  );
+  for (const cov of cleanItunes) pushOption(cov);
+  for (const opt of albumOpts) {
+    if (opt?.artworkUrl) {
+      pushOption({
+        url: opt.artworkUrl,
+        label: opt.album || album || 'Release',
+        year: opt.releaseDate ? opt.releaseDate.slice(0, 4) : null,
+        source: opt.source || 'release',
+      });
+    }
+  }
+  if (lfmAlbumArt) {
+    pushOption({
+      url: lfmAlbumArt,
+      label: album || 'Last.fm',
+      year: null,
+      source: 'lastfm',
+    });
+  }
+  for (const cov of otherItunes) pushOption(cov);
+
+  res.json({ options: options.slice(0, 16) });
+});
+
+// Save a preferred album, artist, title, and/or cover art override for a track so future spins & scrobbles use the user's choice
 app.post('/api/album-preference', async (req, res) => {
   const {
     artist,
@@ -654,6 +658,7 @@ app.post('/api/album-preference', async (req, res) => {
     album = null,
     preferredArtist = null,
     preferredTitle = null,
+    preferredArtworkUrl = null,
     releaseDate = null,
     releaseGroupId = null,
     artworkUrl = null,
@@ -667,17 +672,25 @@ app.post('/api/album-preference', async (req, res) => {
     preferredArtist !== null && preferredArtist !== undefined ? String(preferredArtist).trim() : '';
   const trimmedPreferredTitle =
     preferredTitle !== null && preferredTitle !== undefined ? String(preferredTitle).trim() : '';
+  const trimmedPreferredArtwork =
+    preferredArtworkUrl !== null && preferredArtworkUrl !== undefined
+      ? String(preferredArtworkUrl).trim()
+      : '';
+
+  if (trimmedPreferredArtwork && !/^https?:\/\//i.test(trimmedPreferredArtwork)) {
+    return res.status(400).json({ error: 'Cover image URL must start with http:// or https://' });
+  }
 
   if (
     !lookupArtist ||
     !lookupTitle ||
-    (!trimmedAlbum && !trimmedPreferredArtist && !trimmedPreferredTitle)
+    (!trimmedAlbum && !trimmedPreferredArtist && !trimmedPreferredTitle && !trimmedPreferredArtwork)
   ) {
     return res.status(400).json({ error: 'Missing artist, title, or override value' });
   }
 
   let resolvedArtwork = artworkUrl || null;
-  if (trimmedAlbum && !resolvedArtwork) {
+  if (trimmedAlbum && !resolvedArtwork && !trimmedPreferredArtwork) {
     const artistForArt = trimmedPreferredArtist || lookupArtist;
     const [lfmArt, caaArt] = await Promise.all([
       lastfmArtwork.fetchLastFmAlbumArtwork(artistForArt, trimmedAlbum),
@@ -692,6 +705,7 @@ app.post('/api/album-preference', async (req, res) => {
     album: trimmedAlbum || null,
     preferredArtist: trimmedPreferredArtist || null,
     preferredTitle: trimmedPreferredTitle || null,
+    preferredArtworkUrl: trimmedPreferredArtwork || null,
     releaseDate: trimmedAlbum ? releaseDate : null,
     artworkUrl: trimmedAlbum ? resolvedArtwork : null,
     duration: trimmedAlbum ? parsedDuration : null,
@@ -704,7 +718,9 @@ app.post('/api/album-preference', async (req, res) => {
   if (trimmedAlbum) {
     updatePayload.album = trimmedAlbum;
     updatePayload.releaseDate = releaseDate;
-    updatePayload.artworkUrl = resolvedArtwork || undefined;
+    if (!trimmedPreferredArtwork) {
+      updatePayload.artworkUrl = resolvedArtwork || undefined;
+    }
     if (parsedDuration) updatePayload.duration = parsedDuration;
     updatePayload.isCustomAlbum = true;
 
@@ -724,20 +740,26 @@ app.post('/api/album-preference', async (req, res) => {
     updatePayload.preferredTitle = trimmedPreferredTitle;
     updatePayload.isCustomTitle = true;
   }
+  if (trimmedPreferredArtwork) {
+    updatePayload.artworkUrl = trimmedPreferredArtwork;
+    updatePayload.isCustomArtwork = true;
+  }
 
   const updatedTrack = updateCurrentTrackAlbum(updatePayload);
 
   // Keep synced host history and Last.fm Now Playing updated with the chosen metadata
   if (updatedTrack) {
     updateLatestHistoryTrack(updatedTrack);
-    lastfm.setNowPlaying(updatedTrack.artist, updatedTrack.title, updatedTrack.album ?? '');
+    if (trimmedAlbum || trimmedPreferredArtist || trimmedPreferredTitle) {
+      lastfm.setNowPlaying(updatedTrack.artist, updatedTrack.title, updatedTrack.album ?? '');
+    }
   }
 
   res.json({ status: 'ok', track: updatedTrack });
 });
 
-// Clear a saved album, artist, and/or title override for a track
-app.delete('/api/album-preference', (req, res) => {
+// Clear a saved album, artist, title, and/or cover art override for a track
+app.delete('/api/album-preference', async (req, res) => {
   const {
     artist,
     originalArtist = null,
@@ -766,6 +788,25 @@ app.delete('/api/album-preference', (req, res) => {
   }
   if (field === 'album' || field === 'all') {
     updatePayload.isCustomAlbum = false;
+  }
+  if (field === 'artwork' || field === 'all') {
+    updatePayload.isCustomArtwork = false;
+    const remainingPref = getPreferredAlbum(lookupArtist, lookupTitle);
+    const current = getCurrentTrack();
+    let fallbackArt = remainingPref?.artworkUrl || null;
+    if (!fallbackArt && current) {
+      const optWithArt = Array.isArray(current.albumOptions)
+        ? current.albumOptions.find((opt) => opt?.artworkUrl)
+        : null;
+      fallbackArt = optWithArt?.artworkUrl || null;
+      if (!fallbackArt && current.album) {
+        fallbackArt = await lastfmArtwork.fetchLastFmAlbumArtwork(
+          current.artist || lookupArtist,
+          current.album
+        );
+      }
+    }
+    if (fallbackArt) updatePayload.artworkUrl = fallbackArt;
   }
 
   const updatedTrack = updateCurrentTrackAlbum(updatePayload);
@@ -798,7 +839,7 @@ app.post('/api/sample', async (req, res) => {
 
 // Server initialization
 app.listen(port, '0.0.0.0', () => {
-  console.log(`SpinScrobble backend listening on port ${port} (all interfaces)`);
+  console.log(`SpinScrobbler backend listening on port ${port} (all interfaces)`);
   console.log(
     `Auth server running. Open http://localhost:${port}/login in your browser to authenticate.`
   );

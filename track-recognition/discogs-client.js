@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { normalizeText } = require('./track-utils.js');
 
-const DISCOGS_USER_AGENT = 'SpinScrobble/1.0.0 (+https://github.com/Tenebr1sm/SpinScrobble)';
+const DISCOGS_USER_AGENT = 'SpinScrobbler/1.0.0 (+https://github.com/Tenebr1sm/SpinScrobbler)';
 const COLLECTION_FILE = path.join(__dirname, 'discogs-collection.json');
 const CONFIG_FILE = path.join(__dirname, 'discogs-config.json');
 
@@ -186,15 +186,76 @@ async function syncCollection({ username, token }) {
   return getDiscogsStatus();
 }
 
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function stripAlbumEditionSuffixes(album) {
+  if (!album) return '';
+  return String(album)
+    .replace(/\s*[\(\[].*?(remaster|mix|live|stereo|edition|deluxe|version|expanded|anniversary).*?[\)\]]\s*/gi, '')
+    .replace(/\s+-\s+.*?(remaster|mix|live|edition|deluxe|version).*/gi, '')
+    .trim();
+}
+
 function cleanAlbumForMatch(album) {
   if (!album) return '';
-  return normalizeText(
-    String(album)
-      .replace(/\s*[\(\[].*?(remaster|mix|live|stereo|edition|deluxe|version|expanded|anniversary).*?[\)\]]\s*/gi, '')
-      .replace(/\s+-\s+.*?(remaster|mix|live|edition|deluxe|version).*/gi, '')
-      .trim(),
-    false
-  );
+  return normalizeText(stripAlbumEditionSuffixes(album), false);
+}
+
+// Build ranked album title aliases for Discogs matching without altering display/scrobble tags.
+// Handles cases like "Peter Gabriel 1: Car" -> "peter gabriel" / "car", or
+// "Peter Gabriel 4: Security" -> "security" / "peter gabriel".
+function buildAlbumMatchTargets(album, artistCandidates) {
+  const ranked = new Map();
+  const addTarget = (value, score) => {
+    if (!value) return;
+    const prev = ranked.get(value) || 0;
+    if (score > prev) ranked.set(value, score);
+  };
+
+  const rawCleaned = stripAlbumEditionSuffixes(album);
+  const exact = normalizeText(rawCleaned, false);
+  addTarget(exact, 3);
+
+  if (exact.includes(' / ')) {
+    for (const part of exact.split(/\s+\/\s+/)) {
+      addTarget(part.trim(), 2);
+    }
+  }
+
+  for (const artist of artistCandidates) {
+    const trimmedArtist = String(artist || '').trim();
+    const normArtist = normalizeText(trimmedArtist, false);
+    if (!normArtist) continue;
+
+    const escapedRaw = escapeRegex(trimmedArtist);
+    const escapedNorm = escapeRegex(normArtist);
+
+    // "<artist> 1: Car", "<artist> - Car", "<artist> (Car)"
+    const delimitedMatch = rawCleaned.match(
+      new RegExp(`^${escapedRaw}\\s*(?:(?:[1-9]|i{1,3}|iv|vi{0,3})\\s*)?[:\\-–—]\\s*(.+)$`, 'i')
+    );
+    const parenMatch = rawCleaned.match(
+      new RegExp(`^${escapedRaw}\\s*\\(([^)]+)\\)$`, 'i')
+    );
+    const numOnlyMatch = exact.match(
+      new RegExp(`^${escapedNorm}\\s+(?:[1-9]|i{1,3}|iv|vi{0,3})$`)
+    );
+
+    const subtitle = delimitedMatch?.[1] || parenMatch?.[1] || null;
+    if (subtitle) {
+      addTarget(normArtist, 1);
+      const normSub = cleanAlbumForMatch(subtitle);
+      if (normSub && normSub.length >= 3) {
+        addTarget(normSub, 2);
+      }
+    } else if (numOnlyMatch) {
+      addTarget(normArtist, 1);
+    }
+  }
+
+  return ranked;
 }
 
 function artistsRoughlyMatch(a, b) {
@@ -214,25 +275,28 @@ function findMatchingPressings({ artist, originalArtist, album }) {
     return [];
   }
 
-  const targetAlbum = cleanAlbumForMatch(album);
-  if (!targetAlbum) return [];
-
   const artistCandidates = [artist, originalArtist].filter(Boolean);
+  const targets = buildAlbumMatchTargets(album, artistCandidates);
+  if (targets.size === 0) return [];
 
-  return collectionCache.releases.filter((rel) => {
+  const scored = [];
+  for (const rel of collectionCache.releases) {
     const relAlbum = cleanAlbumForMatch(rel.title);
-    if (!relAlbum) return false;
+    if (!relAlbum) continue;
 
-    const albumMatches =
-      relAlbum === targetAlbum ||
-      (targetAlbum.includes(' / ') && targetAlbum.split(/\s+\/\s+/).includes(relAlbum));
-
-    if (!albumMatches) return false;
+    const score = targets.get(relAlbum) || 0;
+    if (score === 0) continue;
 
     // Require artist match unless release is Various
-    if (normalizeText(rel.artist, false) === 'various') return true;
-    return artistCandidates.some((cand) => artistsRoughlyMatch(cand, rel.artist));
-  });
+    const isVarious = normalizeText(rel.artist, false) === 'various';
+    const matchesArtist = isVarious || artistCandidates.some((cand) => artistsRoughlyMatch(cand, rel.artist));
+    if (!matchesArtist) continue;
+
+    scored.push({ rel, score });
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.map((entry) => entry.rel);
 }
 
 async function enrichPressingDetails(pressing) {
