@@ -4,7 +4,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 echo "========================================"
-echo "       Starting SpinScrobble...         "
+echo "       Starting SpinScrobbler...        "
 echo "========================================"
 
 VERBOSE=0
@@ -40,7 +40,7 @@ if [ ! -d "track-recognition/node_modules" ] || \
 fi
 
 # Catch exit/ctrl+c to cleanly shut down all background processes at once
-trap "echo -e '\nShutting down SpinScrobble...'; kill 0; exit" EXIT
+trap "echo -e '\nShutting down SpinScrobbler...'; kill 0; exit" EXIT
 
 open_browser() {
     local url="$1"
@@ -83,7 +83,7 @@ if [ -d "track-recognition" ]; then
     if [ $VERBOSE -eq 1 ]; then
         node server.js &
     else
-        node server.js > /tmp/spinscrobble-backend.log 2>&1 &
+        node server.js > /tmp/spinscrobbler-backend.log 2>&1 &
     fi
     cd "$SCRIPT_DIR"
 else
@@ -100,7 +100,7 @@ if [ -d "track-recognition/dashboard" ]; then
     if [ $VERBOSE -eq 1 ]; then
         BROWSER=none npm run web &
     else
-        BROWSER=none npm run web > /tmp/spinscrobble-dashboard.log 2>&1 &
+        BROWSER=none npm run web > /tmp/spinscrobbler-dashboard.log 2>&1 &
     fi
     cd "$SCRIPT_DIR"
 else
@@ -127,8 +127,8 @@ if [ -d "hardware" ]; then
         echo "  > Local:          http://localhost:8081"
         echo "  > Network:        http://$HOST_IP:8081"
         if [ $VERBOSE -eq 0 ]; then
-            echo "  > Backend logs:   /tmp/spinscrobble-backend.log"
-            echo "  > Dashboard logs: /tmp/spinscrobble-dashboard.log"
+            echo "  > Backend logs:   /tmp/spinscrobbler-backend.log"
+            echo "  > Dashboard logs: /tmp/spinscrobbler-dashboard.log"
         fi
         if [ $OPEN_BROWSER -eq 1 ]; then
             open_browser "http://localhost:8081"

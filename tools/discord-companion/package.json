@@ -1,5 +1,5 @@
 {
-  "name": "spinscrobble-companion",
+  "name": "spinscrobbler-companion",
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
@@ -8,7 +8,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "GPL-3.0-only",
   "type": "commonjs",
   "dependencies": {
     "@xhayper/discord-rpc": "^1.5.1",

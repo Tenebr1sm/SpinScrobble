@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 echo "========================================"
-echo "       Setting up SpinScrobble...       "
+echo "       Setting up SpinScrobbler...      "
 echo "========================================"
 echo ""
 
@@ -102,20 +102,21 @@ else
     exit 1
 fi
 
-# Optional backend .env template (no API keys required to run!)
+# Backend .env template (one-click Last.fm auth works out of the box via the built-in relay!)
 echo ""
 echo "Checking configuration files..."
 if [ ! -f "track-recognition/.env" ]; then
     cat <<EOT > track-recognition/.env
-# Optional: SpinScrobble recognizes tracks, artwork, and album metadata
-# without any API keys using Shazam, iTunes, and MusicBrainz.
+# One-click Last.fm login & scrobbling works out of the box via the built-in relay.
+# You only need to edit this file if you want to self-host your own relay or use
+# your own Last.fm API credentials directly:
 #
-# Only fill these in if you want Last.fm scrobbling and recommendations:
+# LASTFM_RELAY_URL=https://your-worker.workers.dev
 LASTFM_API_KEY=
 LASTFM_API_SECRET=
 LASTFM_SESSION_KEY=
 EOT
-    echo "Created track-recognition/.env (Last.fm keys are optional)."
+    echo "Created track-recognition/.env (no API keys needed — click Connect Last.fm in the dashboard!)."
 else
     echo "track-recognition/.env already exists (left untouched)."
 fi
@@ -138,4 +139,4 @@ echo "========================================"
 echo "           Setup complete!              "
 echo "========================================"
 echo "Track recognition works right away with no API keys required."
-echo "Run ./start.sh (or double-click a launcher) to start SpinScrobble."
+echo "Run ./start.sh (or double-click a launcher) to start SpinScrobbler."

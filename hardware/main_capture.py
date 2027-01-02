@@ -374,7 +374,7 @@ if __name__ == "__main__":
     device_idx = get_turntable_index()
     dev_name = sd.query_devices(device_idx)['name']
     print("=" * 60)
-    print(f"SpinScrobble Live Capture Engine")
+    print(f"SpinScrobbler Live Capture Engine")
     print(f"Device: #{device_idx} - {dev_name}")
     print(f"Chunk: {CHUNK_DURATION}s | Threshold: {PLAY_THRESHOLD} dBFS")
     print("=" * 60)

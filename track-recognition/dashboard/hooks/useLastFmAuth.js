@@ -157,7 +157,7 @@ export function useLastFmAuth(onNotify) {
       pollDeadlineRef.current = Date.now() + MAX_POLL_DURATION_MS;
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       pollTimerRef.current = setInterval(() => checkPendingAuth(false), POLL_INTERVAL_MS);
-      onNotify?.('Approve SpinScrobble in the Last.fm tab to finish connecting.');
+      onNotify?.('Approve SpinScrobbler in the Last.fm tab to finish connecting.');
     } catch {
       if (popup && !popup.closed) popup.close();
       onNotify?.('Could not reach backend to start Last.fm sign-in.');

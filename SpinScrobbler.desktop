@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=SpinScrobble
+Name=SpinScrobbler
 Comment=Listen to your turntable and display Now Playing tracks
 Exec=sh -c 'cd "$HOME/Projects/SpinScrobble" && ./start.sh'
 Terminal=true

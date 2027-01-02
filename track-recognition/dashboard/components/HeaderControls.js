@@ -8,7 +8,7 @@ export default function HeaderControls({ isPolling, onResumePolling }) {
         variant="headlineMedium"
         style={{ textAlign: 'center', fontWeight: 'bold' }}
       >
-        SpinScrobble
+        SpinScrobbler
       </Text>
 
       {!isPolling ? (
