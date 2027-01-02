@@ -1,8 +1,8 @@
 # Script to record clips yourself from a record player to test in rms_detector.py
 
 import os
+import wave
 import sounddevice as sd
-from scipy.io.wavfile import write
 
 SAMPLE_RATE = 44100
 CHANNELS = 2
@@ -36,7 +36,11 @@ def record_clip(filename: str, prompt: str, device_idx: int):
     sd.wait()
     
     filepath = os.path.join(OUTPUT_DIR, filename)
-    write(filepath, SAMPLE_RATE, audio)
+    with wave.open(filepath, "wb") as wf:
+        wf.setnchannels(CHANNELS)
+        wf.setsampwidth(2)  # int16 = 2 bytes per sample
+        wf.setframerate(SAMPLE_RATE)
+        wf.writeframes(audio.tobytes())
     print(f"Saved {filepath}")
 
 if __name__ == "__main__":
