@@ -9,18 +9,29 @@ const API_URL = 'https://ws.audioscrobbler.com/2.0/';
 /**
  * Triggers the "Listening Now" status on the user's Last.fm profile.
  */
-async function setNowPlaying(artist, track, album = '') {
+async function setNowPlaying(artist, track, album = '', durationSec = null) {
   const { sessionKey } = getSession();
   if (!sessionKey) {
     console.log('[Last.fm] Skipping Now Playing (no account logged in).');
     return;
   }
 
+  const validDurationSec =
+    Number.isFinite(Number(durationSec)) && Number(durationSec) > 0
+      ? Math.round(Number(durationSec))
+      : null;
+
   if (isRelayMode()) {
     try {
       await axios.post(
         `${getRelayUrl()}/now-playing`,
-        { sk: sessionKey, artist, track, album: album || undefined },
+        {
+          sk: sessionKey,
+          artist,
+          track,
+          album: album || undefined,
+          duration: validDurationSec || undefined,
+        },
         { timeout: 8000 }
       );
       console.log(`[Last.fm] Now Playing: ${track} by ${artist}`);
@@ -42,6 +53,7 @@ async function setNowPlaying(artist, track, album = '') {
   };
 
   if (album) params.album = album;
+  if (validDurationSec) params.duration = validDurationSec;
 
   params.api_sig = generateSignature(params);
   const formData = new URLSearchParams(params);

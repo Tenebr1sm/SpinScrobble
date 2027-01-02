@@ -1,4 +1,4 @@
-// Minimal Cloudflare Worker relay for SpinScrobble's Last.fm OAuth & scrobbling.
+// Minimal Cloudflare Worker relay for SpinScrobbler's Last.fm OAuth & scrobbling.
 // Keeps LASTFM_API_KEY and LASTFM_API_SECRET off client machines and out of Git.
 
 const LASTFM_API_URL = 'https://ws.audioscrobbler.com/2.0/';
@@ -257,6 +257,7 @@ export default {
         track: body.track,
       };
       if (body.album) params.album = body.album;
+      if (Number(body.duration) > 0) params.duration = Math.round(Number(body.duration));
       params.api_sig = signParams(params, apiSecret);
       const { status, data } = await callLastFmPost({ ...params, format: 'json' });
       return jsonResponse(data, status);
@@ -277,6 +278,7 @@ export default {
         timestamp: body.timestamp,
       };
       if (body.album) params.album = body.album;
+      if (Number(body.duration) > 0) params.duration = Math.round(Number(body.duration));
       params.api_sig = signParams(params, apiSecret);
       const { status, data } = await callLastFmPost({ ...params, format: 'json' });
       return jsonResponse(data, status);
