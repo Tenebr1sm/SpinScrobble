@@ -1,13 +1,13 @@
 # SpinScrobbler
-Automatic **Last.fm vinyl scrobbler** with a live web & mobile dashboard. SpinScrobbler listens to your record player via usb, identifies tracks with **Shazam (`shazamio`)**, retrieves original studio album metadata via **iTunes** and **MusicBrainz**, scrobbles your spins straight to **Last.fm**, displays **synced multi-source lyrics** (`LRCLIB`, `NetEase`, `lyrics.ovh`), matches your **Discogs** collection, and updates **Discord Rich Presence**.
+Automatic **Last.fm vinyl scrobbler** with a live web & mobile dashboard. SpinScrobbler listens to your record player via USB, identifies tracks with **Shazam (`shazamio`)**, retrieves original studio album metadata via **iTunes** and **MusicBrainz**, scrobbles your spins straight to **Last.fm**, displays **synced multi-source lyrics** (`LRCLIB`, `NetEase`, `lyrics.ovh`), matches your **Discogs** collection, and updates **Discord Rich Presence**.
 
 **No API keys are required.** One-click Last.fm login, track recognition, original LP metadata, cover art, lyrics, history, and Discord status all work right out of the box.
 
 ## Last.fm Scrobbling
-Last.fm scrobbling is the main focus of SpinScrobbler (it's in the name)
+Last.fm scrobbling is the main focus of SpinScrobbler (it's in the name).
 
 1. Start SpinScrobbler and open the dashboard (`http://localhost:8081` or your LAN URL).
-2. Click **Connect Last.fm** right on the dashboard and approve access on Last.fm
+2. Click **Connect Last.fm** right on the dashboard and approve access on Last.fm.
 3. Every confirmed spin updates your **Now Playing** status immediately (with duration and periodic refresh for long epics) and scrobbles automatically once the match holds steady for ~65 seconds.
 
 *Scrobbling is actually purely optional. Lyrics, artwork, history, Discogs matching, and Discord Rich Presence still work without a Last.fm account.*
@@ -16,12 +16,15 @@ Last.fm scrobbling is the main focus of SpinScrobbler (it's in the name)
 
 ## Quick Start
 1. Plug in your USB turntable (or audio input device).
+   - Since most turntables don't have built-in USB support, you can get an RCA-to-USB adapter to plug into a USB port on the computer (make sure your turntable has a built-in phono preamp or use an external phono preamp first so the signal is at line level with RIAA EQ).
+   - While pricey, USB turntables like the Audio-Technica AT-LP120XUSB or Pioneer DJ PLX-500 are perfect for the job and can be very much worth it.
 2. Double-click the launcher for your OS — or run `./start.sh` in a terminal (Git Bash on Windows):
    - **macOS:** `Start SpinScrobbler.command`
    - **Windows:** `Start SpinScrobbler.bat`
    - **Linux / Raspberry Pi:** `./start.sh` (or copy `SpinScrobbler.desktop` to your Desktop)
 
 On first launch, `start.sh` automatically runs `setup.sh`, installs dependencies, creates the Python environment in `hardware/venv`, and starts the backend and dashboard (printing both your `localhost` and LAN network URLs).
+For the ideal setup, I recommend using a lightweight device such as a Raspberry Pi that is always on and connected to your turntable so you set it up once and can open the dashboard on a desktop computer or phone at any time.
 
 Useful flags:
 - `./start.sh --verbose` — print backend, dashboard, and RMS audio logs directly in the terminal
@@ -82,5 +85,3 @@ Big thanks to my project teammates who helped immensely and were interested in d
 
 ## License
 SpinScrobbler is licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`). You are free to use, modify, and redistribute it under the terms of the GPL-3.0, and any distributed modified versions must also be released under the GPL-3.0 with source code included.
-
-
