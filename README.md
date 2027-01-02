@@ -67,16 +67,16 @@ For this to work, the SpinScrobbler backend server must be running either locall
 ## Special Thanks
 
 SpinScrobbler wouldn't be possible without these projects, APIs, and sources of inspiration:
-  
-    - **[shazamio](https://github.com/shazamio/ShazamIO)** — Powers real-time audio recognition without needing paid API keys.
-    - **[AudD](https://audd.io/)** — The original starting-point audio recognition API that got this project off the ground before migrating to `shazamio`.
-    - **[Last.fm](https://www.last.fm/api)** — Automatic scrobbling, Now Playing status, and similar-track recommendations.
-    - **[MusicBrainz](https://musicbrainz.org/)** & **[Cover Art Archive](https://coverartarchive.org/)** — Original release metadata and album artwork.
-    - **[LRCLIB](https://lrclib.net/)**, **NetEase Cloud Music**, & **[lyrics.ovh](https://lyrics.ovh/)** — Multi-source plain and synced lyrics.
-    - **[Discogs](https://www.discogs.com/developers)** — Collection syncing and pressing-level matching.
-    - **[@xhayper/discord-rpc](https://github.com/xhayper/discord-rpc)** — Discord Rich Presence integration.
-    - **[Feishin](https://github.com/jeffvli/feishin)** — Inspiration for synced lyrics interaction, visualizer controls, and multi-source lyrics matching.
-    - **[Expo](https://expo.dev/)** & **[React Native Paper](https://reactnativepaper.com/)** — Cross-platform dashboard UI.
+
+- **[shazamio](https://github.com/shazamio/ShazamIO)** — Powers real-time audio recognition without needing paid API keys.
+- **[AudD](https://audd.io/)** — The original starting-point audio recognition API that got this project off the ground before migrating to `shazamio`.
+- **[Last.fm](https://www.last.fm/api)** — Automatic scrobbling, Now Playing status, and similar-track recommendations.
+- **[MusicBrainz](https://musicbrainz.org/)** & **[Cover Art Archive](https://coverartarchive.org/)** — Original release metadata and album artwork.
+- **[LRCLIB](https://lrclib.net/)**, **NetEase Cloud Music**, & **[lyrics.ovh](https://lyrics.ovh/)** — Multi-source plain and synced lyrics.
+- **[Discogs](https://www.discogs.com/developers)** — Collection syncing and pressing-level matching.
+- **[@xhayper/discord-rpc](https://github.com/xhayper/discord-rpc)** — Discord Rich Presence integration.
+- **[Feishin](https://github.com/jeffvli/feishin)** — Inspiration for synced lyrics interaction, visualizer controls, and multi-source lyrics matching.
+- **[Expo](https://expo.dev/)** & **[React Native Paper](https://reactnativepaper.com/)** — Cross-platform dashboard UI.
 
 Big thanks to my project teammates who helped immensely and were interested in developing this little project into making it what it is now. Shoutout Rick /) for the idea and thank you to all testers who have helped.
 
