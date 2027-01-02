@@ -17,5 +17,6 @@
     "ios": "expo start --ios",
     "web": "expo start --web"
   },
+  "license": "GPL-3.0-only",
   "private": true
 }
