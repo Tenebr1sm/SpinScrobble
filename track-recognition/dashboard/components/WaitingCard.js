@@ -1,5 +1,5 @@
 import { View } from 'react-native';
-import { ActivityIndicator, Button, Card, Chip, ProgressBar, Text } from 'react-native-paper';
+import { ActivityIndicator, Button, Card, Chip, ProgressBar, Surface, Text, useTheme } from 'react-native-paper';
 import AudioVisualizer from './AudioVisualizer';
 
 export default function WaitingCard({
@@ -9,8 +9,16 @@ export default function WaitingCard({
   showVisualizer = true,
   visualizerConfig,
   sheepMode = false,
+  lastFmLoggedIn = false,
+  lastFmUsername = '',
+  lastFmConfigured = true,
+  lastFmAuthLoading = false,
+  lastFmWaiting = false,
+  onLastFmLogin,
   onRetry,
 }) {
+  const theme = useTheme();
+
   return (
     <Card mode="contained" style={{ padding: 30 }}>
       {loading || (isPolling && !connectionError) ? (
@@ -63,6 +71,63 @@ export default function WaitingCard({
               sheepMode={sheepMode}
               showDb={visualizerConfig?.showDb !== false}
             />
+          </View>
+        ) : null}
+
+        {!connectionError && lastFmConfigured && !lastFmLoggedIn && onLastFmLogin ? (
+          <Surface
+            elevation={1}
+            style={{
+              width: '100%',
+              marginTop: 22,
+              padding: 14,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: theme.colors.outlineVariant,
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <Text variant="labelLarge" style={{ fontWeight: 'bold', textAlign: 'center' }}>
+              Scrobble every spin to Last.fm
+            </Text>
+            <Text
+              variant="bodySmall"
+              style={{ textAlign: 'center', opacity: 0.78, maxWidth: 340 }}
+            >
+              Connect your account to automatically log tracks, keep Now Playing live, and unlock recommendations.
+            </Text>
+            <Button
+              mode="contained"
+              compact
+              disabled={lastFmAuthLoading || lastFmWaiting}
+              onPress={onLastFmLogin}
+              style={{ marginTop: 2 }}
+            >
+              {lastFmWaiting ? 'Waiting for approval...' : 'Connect Last.fm'}
+            </Button>
+          </Surface>
+        ) : !connectionError && lastFmLoggedIn ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              marginTop: 18,
+              opacity: 0.8,
+            }}
+          >
+            <View
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: 4,
+                backgroundColor: '#4ade80',
+              }}
+            />
+            <Text variant="labelSmall">
+              {`Scrobbling to Last.fm as ${lastFmUsername}`}
+            </Text>
           </View>
         ) : null}
       </Card.Content>

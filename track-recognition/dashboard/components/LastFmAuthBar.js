@@ -62,13 +62,13 @@ export default function LastFmAuthBar({
 
   return (
     <Button
-      mode="contained-tonal"
+      mode="contained"
       compact
       disabled={authLoading || waitingForApproval}
       onPress={onLogin}
       style={{ borderRadius: controlHeight / 2 }}
-      contentStyle={{ height: controlHeight - 2, paddingHorizontal: 8 }}
-      labelStyle={{ fontSize, marginVertical: 0 }}
+      contentStyle={{ height: controlHeight - 2, paddingHorizontal: 10 }}
+      labelStyle={{ fontSize, marginVertical: 0, fontWeight: '600' }}
     >
       {waitingForApproval ? 'Waiting for approval...' : 'Connect Last.fm'}
     </Button>

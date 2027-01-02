@@ -64,6 +64,8 @@ export default function SettingsCard({
   onToggleTheme,
   isPolling,
   onTogglePolling,
+  collapseSuites = true,
+  onToggleCollapseSuites,
   lastFmLoggedIn,
   lastFmUsername,
   lastFmConfigured,
@@ -158,12 +160,12 @@ export default function SettingsCard({
   if (!mounted) return null;
 
   const lastFmStatus = lastFmLoggedIn
-    ? `Connected as ${lastFmUsername}`
+    ? `Scrobbling as ${lastFmUsername}`
     : lastFmWaiting
     ? 'Waiting for approval on Last.fm...'
     : lastFmConfigured
-    ? 'Not connected (optional)'
-    : 'Not configured (optional)';
+    ? 'Connect to scrobble spins & get recommendations'
+    : 'Not configured';
 
   return (
     <View
@@ -953,6 +955,19 @@ export default function SettingsCard({
                   </View>
                 )}
               />
+              <Divider style={{ marginHorizontal: 12 }} />
+              <List.Item
+                title="Collapse Multi-Part Suites"
+                description="Group movements (e.g. Tarkus) into the full suite"
+                right={() => (
+                  <View style={{ justifyContent: 'center' }}>
+                    <Switch
+                      value={collapseSuites !== false}
+                      onValueChange={onToggleCollapseSuites}
+                    />
+                  </View>
+                )}
+              />
             </SectionCard>
 
             {/* 5. Last.fm Account */}
@@ -1001,7 +1016,7 @@ export default function SettingsCard({
                 </Button>
               ) : lastFmConfigured ? (
                 <Button
-                  mode="contained-tonal"
+                  mode="contained"
                   compact
                   disabled={lastFmAuthLoading || lastFmWaiting}
                   onPress={onLastFmLogin}
