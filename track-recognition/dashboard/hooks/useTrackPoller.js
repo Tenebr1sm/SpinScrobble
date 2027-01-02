@@ -130,6 +130,7 @@ export function useTrackPoller() {
               prev.isCustomAlbum === incoming.isCustomAlbum &&
               prev.isCustomArtist === incoming.isCustomArtist &&
               prev.isCustomTitle === incoming.isCustomTitle &&
+              prev.isCustomArtwork === incoming.isCustomArtwork &&
               prev.discogsPressing?.id === incoming.discogsPressing?.id &&
               prev.discogsPressing?.pressingLabel === incoming.discogsPressing?.pressingLabel &&
               (prev.discogsPressings?.length || 0) === (incoming.discogsPressings?.length || 0) &&
@@ -152,6 +153,7 @@ export function useTrackPoller() {
               isCustomAlbum: incoming.isCustomAlbum,
               isCustomArtist: incoming.isCustomArtist,
               isCustomTitle: incoming.isCustomTitle,
+              isCustomArtwork: incoming.isCustomArtwork,
               discogsPressings: incoming.discogsPressings ?? prev.discogsPressings,
               discogsPressing: incoming.discogsPressing ?? null,
               startedAt: nextStartedAt,
@@ -408,6 +410,78 @@ export function useTrackPoller() {
     }
   }, []);
 
+  const selectArtworkPreference = useCallback(async (targetTrack, artworkUrl) => {
+    const trimmed = (artworkUrl || '').trim();
+    if (!targetTrack || !trimmed) return false;
+    try {
+      const response = await fetch(`${API_URL}/api/album-preference`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          artist: targetTrack.artist,
+          originalArtist: targetTrack.originalArtist || targetTrack.artist,
+          title: targetTrack.title,
+          originalTitle: targetTrack.originalTitle || targetTrack.title,
+          preferredArtworkUrl: trimmed,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setSnackbarMessage(data?.error || 'Could not save album cover');
+        return false;
+      }
+      if (data.track) {
+        setTrack((prev) => (prev ? { ...prev, ...data.track, confirmedAt: prev.confirmedAt } : prev));
+        setHistory((prev) =>
+          prev.map((entry, idx) =>
+            idx === 0 ? { ...entry, artworkUrl: data.track.artworkUrl } : entry
+          )
+        );
+      }
+      setSnackbarMessage('Saved preferred album cover');
+      return true;
+    } catch {
+      setSnackbarMessage('Could not save album cover');
+      return false;
+    }
+  }, []);
+
+  const resetArtworkPreference = useCallback(async (targetTrack) => {
+    if (!targetTrack) return false;
+    try {
+      const response = await fetch(`${API_URL}/api/album-preference`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          artist: targetTrack.artist,
+          originalArtist: targetTrack.originalArtist || targetTrack.artist,
+          title: targetTrack.title,
+          originalTitle: targetTrack.originalTitle || targetTrack.title,
+          field: 'artwork',
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const data = await response.json().catch(() => ({}));
+      if (data.track) {
+        setTrack((prev) => (prev ? { ...prev, ...data.track, confirmedAt: prev.confirmedAt } : prev));
+        setHistory((prev) =>
+          prev.map((entry, idx) =>
+            idx === 0 ? { ...entry, artworkUrl: data.track.artworkUrl } : entry
+          )
+        );
+      } else {
+        setTrack((prev) => (prev ? { ...prev, isCustomArtwork: false } : prev));
+      }
+      setSnackbarMessage('Reset album cover to default');
+      return true;
+    } catch {
+      setSnackbarMessage('Could not reset album cover');
+      return false;
+    }
+  }, []);
+
   const selectDiscogsPressing = useCallback(async (targetTrack, pressing) => {
     if (!targetTrack || !pressing?.id) return false;
     try {
@@ -453,6 +527,8 @@ export function useTrackPoller() {
     resetArtistPreference,
     selectTitlePreference,
     resetTitlePreference,
+    selectArtworkPreference,
+    resetArtworkPreference,
     selectDiscogsPressing,
     snackbarMessage,
     setSnackbarMessage,

@@ -42,6 +42,7 @@ function setPreferredAlbum(
     album = null,
     preferredArtist = null,
     preferredTitle = null,
+    preferredArtworkUrl = null,
     preferredDiscogsId = null,
     releaseDate = null,
     artworkUrl = null,
@@ -61,12 +62,16 @@ function setPreferredAlbum(
     preferredTitle !== null
       ? String(preferredTitle).trim() || null
       : existing.preferredTitle || null;
+  const nextPreferredArtwork =
+    preferredArtworkUrl !== null
+      ? String(preferredArtworkUrl).trim() || null
+      : existing.preferredArtworkUrl || null;
   const nextDiscogsId =
     preferredDiscogsId !== null
       ? Number(preferredDiscogsId) || null
       : existing.preferredDiscogsId || null;
 
-  if (!nextAlbum && !nextArtist && !nextTitle && !nextDiscogsId) return null;
+  if (!nextAlbum && !nextArtist && !nextTitle && !nextPreferredArtwork && !nextDiscogsId) return null;
 
   const entry = {
     artist: artist.trim(),
@@ -74,6 +79,7 @@ function setPreferredAlbum(
     album: nextAlbum,
     preferredArtist: nextArtist,
     preferredTitle: nextTitle,
+    preferredArtworkUrl: nextPreferredArtwork,
     preferredDiscogsId: nextDiscogsId,
     releaseDate: releaseDate !== null ? releaseDate || null : existing.releaseDate || null,
     artworkUrl: artworkUrl !== null ? artworkUrl || null : existing.artworkUrl || null,
@@ -96,6 +102,8 @@ function clearPreferredField(artist, title, field) {
     existing.preferredArtist = null;
   } else if (field === 'title') {
     existing.preferredTitle = null;
+  } else if (field === 'artwork') {
+    existing.preferredArtworkUrl = null;
   } else if (field === 'discogs') {
     existing.preferredDiscogsId = null;
   } else if (field === 'album') {
@@ -109,7 +117,13 @@ function clearPreferredField(artist, title, field) {
     return null;
   }
 
-  if (!existing.album && !existing.preferredArtist && !existing.preferredTitle && !existing.preferredDiscogsId) {
+  if (
+    !existing.album &&
+    !existing.preferredArtist &&
+    !existing.preferredTitle &&
+    !existing.preferredArtworkUrl &&
+    !existing.preferredDiscogsId
+  ) {
     delete preferences[key];
     savePreferences();
     return null;

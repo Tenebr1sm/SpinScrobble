@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, View } from 'react-native';
-import { Button, Card, Chip, Divider, List, ProgressBar, Surface, Text, TextInput } from 'react-native-paper';
+import { Animated, Image, Pressable, View } from 'react-native';
+import { ActivityIndicator, Button, Card, Chip, Divider, List, ProgressBar, Surface, Text, TextInput, useTheme } from 'react-native-paper';
+import { API_URL } from '../config';
 import AudioVisualizer from './AudioVisualizer';
 
 const DEFAULT_DURATION_SECONDS = 210; // 3:30 fallback for vinyl tracks
@@ -25,20 +26,29 @@ export default function NowPlayingCard({
   onResetArtist,
   onSelectTitle,
   onResetTitle,
+  onSelectArtwork,
+  onResetArtwork,
   onSelectDiscogsPressing,
 }) {
+  const theme = useTheme();
   const [imageFailed, setImageFailed] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [editMode, setEditMode] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [artistPickerOpen, setArtistPickerOpen] = useState(false);
   const [titlePickerOpen, setTitlePickerOpen] = useState(false);
+  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   const [discogsPickerOpen, setDiscogsPickerOpen] = useState(false);
+  const [coverOptions, setCoverOptions] = useState([]);
+  const [loadingCovers, setLoadingCovers] = useState(false);
+  const [customCoverUrl, setCustomCoverUrl] = useState('');
   const [customAlbum, setCustomAlbum] = useState('');
   const [customArtist, setCustomArtist] = useState('');
   const [customTitle, setCustomTitle] = useState('');
   const [savingAlbum, setSavingAlbum] = useState(false);
   const [savingArtist, setSavingArtist] = useState(false);
   const [savingTitle, setSavingTitle] = useState(false);
+  const [savingCover, setSavingCover] = useState(false);
   const [savingDiscogs, setSavingDiscogs] = useState(false);
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
@@ -77,10 +87,14 @@ export default function NowPlayingCard({
       );
 
     setElapsedSeconds(computeElapsed());
+    setEditMode(false);
     setPickerOpen(false);
     setArtistPickerOpen(false);
     setTitlePickerOpen(false);
+    setCoverPickerOpen(false);
     setDiscogsPickerOpen(false);
+    setCoverOptions([]);
+    setCustomCoverUrl('');
     setCustomAlbum('');
     setCustomArtist('');
     setCustomTitle('');
@@ -177,6 +191,78 @@ export default function NowPlayingCard({
     setTitlePickerOpen(false);
   };
 
+  const fetchCoverOptions = async () => {
+    setLoadingCovers(true);
+    try {
+      const params = new URLSearchParams({
+        artist: track?.originalArtist || track?.artist || '',
+        album: track?.album || '',
+        title: track?.originalTitle || track?.title || '',
+      });
+      const response = await fetch(`${API_URL}/api/artwork-options?${params.toString()}`);
+      if (!response.ok) {
+        setCoverOptions([]);
+        return;
+      }
+      const data = await response.json();
+      setCoverOptions(Array.isArray(data?.options) ? data.options : []);
+    } catch {
+      setCoverOptions([]);
+    } finally {
+      setLoadingCovers(false);
+    }
+  };
+
+  const toggleCoverPicker = () => {
+    if (!onSelectArtwork) return;
+    setCoverPickerOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setPickerOpen(false);
+        setArtistPickerOpen(false);
+        setTitlePickerOpen(false);
+        setDiscogsPickerOpen(false);
+        fetchCoverOptions();
+      }
+      return next;
+    });
+  };
+
+  const handleChooseCover = async (url) => {
+    const trimmed = (url || '').trim();
+    if (!onSelectArtwork || !trimmed) return;
+    setSavingCover(true);
+    const ok = await onSelectArtwork(track, trimmed);
+    setSavingCover(false);
+    if (ok) {
+      setCoverPickerOpen(false);
+      setCustomCoverUrl('');
+    }
+  };
+
+  const handleResetCover = async () => {
+    if (!onResetArtwork) return;
+    setSavingCover(true);
+    await onResetArtwork(track);
+    setSavingCover(false);
+    setCoverPickerOpen(false);
+  };
+
+  const canEditAny = Boolean(onSelectArtwork || onSelectTitle || onSelectArtist || onSelectAlbum);
+
+  const toggleEditMode = () => {
+    setEditMode((prev) => {
+      const next = !prev;
+      if (!next) {
+        setPickerOpen(false);
+        setArtistPickerOpen(false);
+        setTitlePickerOpen(false);
+        setCoverPickerOpen(false);
+      }
+      return next;
+    });
+  };
+
   return (
     <Animated.View style={{ opacity: fadeAnim }}>
       <Card mode="elevated" style={{ padding: 12 }}>
@@ -191,47 +277,279 @@ export default function NowPlayingCard({
           subtitle={
             track.confirmedAt ? `Scrobbled at ${track.confirmedAt}` : 'Track Confirmed'
           }
-          right={() =>
-            isNewSongBannerVisible ? (
-              <View style={{ marginRight: 8 }}>
+          right={() => (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginRight: 8 }}>
+              {isNewSongBannerVisible ? (
                 <Chip mode="flat" compact>
                   New Song Detected!
                 </Chip>
-              </View>
-            ) : null
-          }
+              ) : null}
+              {canEditAny ? (
+                <Pressable
+                  accessibilityLabel={editMode ? 'Finish editing metadata' : 'Edit track metadata'}
+                  onPress={toggleEditMode}
+                  style={({ pressed, hovered }) => ({
+                    paddingHorizontal: 10,
+                    paddingVertical: 4,
+                    borderRadius: 14,
+                    borderWidth: 1,
+                    borderColor: editMode
+                      ? theme.colors.primary
+                      : theme.colors.outlineVariant,
+                    backgroundColor: editMode
+                      ? theme.colors.secondaryContainer
+                      : hovered
+                      ? theme.colors.surfaceVariant
+                      : 'transparent',
+                    opacity: pressed ? 0.7 : 1,
+                  })}
+                >
+                  <Text
+                    variant="labelSmall"
+                    style={{
+                      fontWeight: '600',
+                      color: editMode ? theme.colors.primary : theme.colors.onSurfaceVariant,
+                    }}
+                  >
+                    {editMode ? 'Done' : '✎ Edit'}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          )}
         />
 
-        {track.artworkUrl && !imageFailed ? (
-          <Card.Cover
-            source={{ uri: track.artworkUrl }}
-            onError={() => setImageFailed(true)}
-            resizeMode="contain"
-            style={{
-              height: 260,
-              width: 260,
-              alignSelf: 'center',
-              backgroundColor: 'transparent',
+        <View style={{ alignSelf: 'center', position: 'relative' }}>
+          <Pressable
+            accessibilityLabel="Change album cover"
+            disabled={!onSelectArtwork || (!editMode && !imageFailed)}
+            onPress={() => {
+              if (!editMode && imageFailed) setEditMode(true);
+              toggleCoverPicker();
             }}
-          />
-        ) : (
+            style={({ pressed }) => ({
+              opacity: pressed && onSelectArtwork && (editMode || imageFailed) ? 0.85 : 1,
+            })}
+          >
+            {track.artworkUrl && !imageFailed ? (
+              <Card.Cover
+                source={{ uri: track.artworkUrl }}
+                onError={() => setImageFailed(true)}
+                resizeMode="contain"
+                style={{
+                  height: 260,
+                  width: 260,
+                  alignSelf: 'center',
+                  backgroundColor: 'transparent',
+                }}
+              />
+            ) : (
+              <Surface
+                elevation={2}
+                style={{
+                  height: 260,
+                  width: 260,
+                  alignSelf: 'center',
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  borderRadius: 8,
+                }}
+              >
+                <Text variant="labelLarge">Album cover unavailable</Text>
+                {onSelectArtwork ? (
+                  <Text variant="bodySmall" style={{ marginTop: 6, opacity: 0.72 }}>
+                    Tap to choose a cover
+                  </Text>
+                ) : null}
+              </Surface>
+            )}
+            {onSelectArtwork && editMode ? (
+              <View
+                style={{
+                  position: 'absolute',
+                  right: 8,
+                  bottom: 8,
+                  paddingHorizontal: 9,
+                  paddingVertical: 4,
+                  borderRadius: 12,
+                  backgroundColor: 'rgba(0,0,0,0.62)',
+                }}
+              >
+                <Text variant="labelSmall" style={{ color: '#ffffff', fontWeight: '600' }}>
+                  ✎ Cover
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
+        </View>
+
+        {coverPickerOpen ? (
           <Surface
-            elevation={2}
+            elevation={1}
             style={{
-              height: 260,
-              width: 260,
-              alignSelf: 'center',
-              justifyContent: 'center',
-              alignItems: 'center',
-              borderRadius: 8,
+              width: '100%',
+              marginTop: 12,
+              padding: 10,
+              borderRadius: 10,
             }}
           >
-            <Text variant="labelLarge">Album cover unavailable</Text>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 4,
+              }}
+            >
+              <Text variant="labelLarge" style={{ fontWeight: 'bold' }}>
+                Choose album cover
+              </Text>
+              <Pressable
+                accessibilityLabel="Close cover picker"
+                onPress={() => setCoverPickerOpen(false)}
+                style={{ paddingHorizontal: 6, paddingVertical: 2 }}
+              >
+                <Text variant="labelLarge" style={{ opacity: 0.7 }}>
+                  ✕
+                </Text>
+              </Pressable>
+            </View>
+            <Text variant="bodySmall" style={{ marginBottom: 8, opacity: 0.78 }}>
+              Saved locally for future spins of this track.
+            </Text>
+
+            {loadingCovers ? (
+              <View style={{ paddingVertical: 18, alignItems: 'center' }}>
+                <ActivityIndicator size="small" />
+                <Text variant="bodySmall" style={{ marginTop: 6, opacity: 0.75 }}>
+                  Searching covers…
+                </Text>
+              </View>
+            ) : coverOptions.length > 0 ? (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  justifyContent: 'flex-start',
+                }}
+              >
+                {coverOptions.map((opt, idx) => {
+                  const isActive =
+                    track.artworkUrl &&
+                    opt.url.replace(/^http:\/\//i, 'https://') ===
+                      track.artworkUrl.replace(/^http:\/\//i, 'https://');
+                  const sourceLabel =
+                    opt.source === 'discogs'
+                      ? 'Owned'
+                      : opt.source === 'musicbrainz'
+                      ? 'MB/CAA'
+                      : opt.source === 'itunes'
+                      ? 'iTunes'
+                      : opt.source === 'lastfm'
+                      ? 'Last.fm'
+                      : opt.source || '';
+                  const meta = [opt.year, sourceLabel].filter(Boolean).join(' · ');
+
+                  return (
+                    <Pressable
+                      key={`${opt.url}-${idx}`}
+                      disabled={savingCover}
+                      onPress={() => handleChooseCover(opt.url)}
+                      style={({ pressed }) => ({
+                        width: '31%',
+                        minWidth: 96,
+                        padding: 4,
+                        borderRadius: 8,
+                        borderWidth: isActive ? 2 : 1,
+                        borderColor: isActive
+                          ? theme.colors.primary
+                          : theme.colors.outlineVariant,
+                        backgroundColor: isActive
+                          ? theme.colors.secondaryContainer
+                          : 'transparent',
+                        opacity: pressed || savingCover ? 0.65 : 1,
+                      })}
+                    >
+                      <Image
+                        source={{ uri: opt.url }}
+                        resizeMode="cover"
+                        style={{
+                          width: '100%',
+                          aspectRatio: 1,
+                          borderRadius: 5,
+                        }}
+                      />
+                      <Text
+                        variant="labelSmall"
+                        numberOfLines={1}
+                        style={{ marginTop: 4, fontWeight: isActive ? 'bold' : '500' }}
+                      >
+                        {opt.label}
+                      </Text>
+                      {meta ? (
+                        <Text
+                          variant="bodySmall"
+                          numberOfLines={1}
+                          style={{ fontSize: 10, opacity: 0.72 }}
+                        >
+                          {meta}
+                        </Text>
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : (
+              <Text variant="bodySmall" style={{ opacity: 0.75, marginBottom: 6 }}>
+                No alternate covers found automatically — paste an image URL below.
+              </Text>
+            )}
+
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                marginTop: 10,
+              }}
+            >
+              <TextInput
+                mode="outlined"
+                dense
+                label="Custom image URL"
+                placeholder="https://..."
+                value={customCoverUrl}
+                onChangeText={setCustomCoverUrl}
+                onSubmitEditing={() => handleChooseCover(customCoverUrl)}
+                style={{ flex: 1 }}
+              />
+              <Button
+                mode="contained-tonal"
+                compact
+                disabled={savingCover || !customCoverUrl.trim()}
+                onPress={() => handleChooseCover(customCoverUrl)}
+              >
+                Save
+              </Button>
+            </View>
+
+            {track.isCustomArtwork && onResetArtwork ? (
+              <Button
+                compact
+                mode="text"
+                disabled={savingCover}
+                onPress={handleResetCover}
+                style={{ alignSelf: 'flex-end', marginTop: 6 }}
+              >
+                Reset to default cover
+              </Button>
+            ) : null}
           </Surface>
-        )}
+        ) : null}
 
         <Card.Content style={{ marginTop: 16, alignItems: 'center' }}>
-          {onSelectTitle ? (
+          {onSelectTitle && editMode ? (
             <Pressable
               accessibilityLabel="Change track title"
               onPress={() => {
@@ -239,6 +557,7 @@ export default function NowPlayingCard({
                 setTitlePickerOpen((prev) => !prev);
                 setArtistPickerOpen(false);
                 setPickerOpen(false);
+                setCoverPickerOpen(false);
               }}
               style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
             >
@@ -325,7 +644,7 @@ export default function NowPlayingCard({
               ) : null}
             </Surface>
           ) : null}
-          {onSelectArtist ? (
+          {onSelectArtist && editMode ? (
             <Pressable
               accessibilityLabel="Change artist"
               onPress={() => {
@@ -333,6 +652,7 @@ export default function NowPlayingCard({
                 setArtistPickerOpen((prev) => !prev);
                 setTitlePickerOpen(false);
                 setPickerOpen(false);
+                setCoverPickerOpen(false);
               }}
               style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1, marginTop: 4 })}
             >
@@ -417,30 +737,48 @@ export default function NowPlayingCard({
 
           <View
             style={{
+              width: '100%',
               flexDirection: 'row',
               flexWrap: 'wrap',
               justifyContent: 'center',
+              alignItems: 'center',
               gap: 8,
               marginTop: 10,
             }}
           >
             {track.album ? (
-              onSelectAlbum ? (
-                <Chip
-                  compact
-                  accessibilityLabel="Change album"
-                  onPress={() => {
-                    setPickerOpen((prev) => !prev);
-                    setArtistPickerOpen(false);
-                    setTitlePickerOpen(false);
+              <Pressable
+                accessibilityLabel={onSelectAlbum && editMode ? 'Change album' : undefined}
+                disabled={!(onSelectAlbum && editMode)}
+                onPress={() => {
+                  setPickerOpen((prev) => !prev);
+                  setArtistPickerOpen(false);
+                  setTitlePickerOpen(false);
+                  setCoverPickerOpen(false);
+                }}
+                style={({ pressed, hovered }) => ({
+                  maxWidth: '100%',
+                  paddingHorizontal: 12,
+                  paddingVertical: 5,
+                  borderRadius: 8,
+                  backgroundColor: hovered && onSelectAlbum && editMode
+                    ? theme.colors.surfaceVariant
+                    : theme.colors.secondaryContainer,
+                  opacity: pressed && onSelectAlbum && editMode ? 0.72 : 1,
+                })}
+              >
+                <Text
+                  variant="labelLarge"
+                  style={{
+                    color: theme.colors.onSecondaryContainer,
+                    textAlign: 'center',
+                    flexShrink: 1,
                   }}
                 >
-                  {`${track.album}${isLambAlbum ? ' 🐑' : ''}  ✎`}
-                </Chip>
-              ) : (
-                <Chip compact>{`${track.album}${isLambAlbum ? ' 🐑' : ''}`}</Chip>
-              )
-            ) : onSelectAlbum ? (
+                  {`${track.album}${isLambAlbum ? ' 🐑' : ''}${onSelectAlbum && editMode ? '  ✎' : ''}`}
+                </Text>
+              </Pressable>
+            ) : onSelectAlbum && editMode ? (
               <Chip
                 compact
                 mode="outlined"
@@ -448,6 +786,7 @@ export default function NowPlayingCard({
                   setPickerOpen((prev) => !prev);
                   setArtistPickerOpen(false);
                   setTitlePickerOpen(false);
+                  setCoverPickerOpen(false);
                 }}
               >
                 + Add album
@@ -459,25 +798,43 @@ export default function NowPlayingCard({
           </View>
 
           {discogsPressings.length > 0 ? (
-            <View style={{ marginTop: 8, alignItems: 'center' }}>
-              <Chip
-                compact
-                mode="outlined"
-                onPress={
-                  discogsPressings.length > 1 || onSelectDiscogsPressing
-                    ? () => {
-                        setDiscogsPickerOpen((prev) => !prev);
-                        setPickerOpen(false);
-                        setArtistPickerOpen(false);
-                        setTitlePickerOpen(false);
-                      }
-                    : undefined
-                }
+            <View style={{ width: '100%', marginTop: 8, alignItems: 'center' }}>
+              <Pressable
+                accessibilityLabel="Select Discogs pressing"
+                disabled={!(discogsPressings.length > 1 || onSelectDiscogsPressing)}
+                onPress={() => {
+                  setDiscogsPickerOpen((prev) => !prev);
+                  setPickerOpen(false);
+                  setArtistPickerOpen(false);
+                  setTitlePickerOpen(false);
+                  setCoverPickerOpen(false);
+                }}
+                style={({ pressed, hovered }) => ({
+                  maxWidth: '100%',
+                  paddingHorizontal: 12,
+                  paddingVertical: 5,
+                  borderRadius: 8,
+                  borderWidth: 1,
+                  borderColor: theme.colors.outlineVariant,
+                  backgroundColor: hovered
+                    ? theme.colors.surfaceVariant
+                    : 'transparent',
+                  opacity: pressed ? 0.72 : 1,
+                })}
               >
-                {track.discogsPressing
-                  ? `Owned · ${track.discogsPressing.pressingLabel}${discogsPressings.length > 1 ? ' ▾' : ''}`
-                  : `In Collection (${discogsPressings.length} pressings) ▾`}
-              </Chip>
+                <Text
+                  variant="labelMedium"
+                  style={{
+                    color: theme.colors.onSurfaceVariant,
+                    textAlign: 'center',
+                    flexShrink: 1,
+                  }}
+                >
+                  {track.discogsPressing
+                    ? `Owned · ${track.discogsPressing.pressingLabel}${discogsPressings.length > 1 ? ' ▾' : ''}`
+                    : `In Collection (${discogsPressings.length} pressings) ▾`}
+                </Text>
+              </Pressable>
             </View>
           ) : null}
 
@@ -521,6 +878,7 @@ export default function NowPlayingCard({
                   <View key={`${pressing.id}-${idx}`}>
                     <List.Item
                       title={pressing.pressingLabel}
+                      titleNumberOfLines={2}
                       description={pressing.catno ? `Cat#: ${pressing.catno}` : pressing.title}
                       disabled={savingDiscogs}
                       onPress={() => handleChooseDiscogsPressing(pressing)}
@@ -587,6 +945,7 @@ export default function NowPlayingCard({
                   <View key={`${opt.album}-${idx}`}>
                     <List.Item
                       title={opt.album}
+                      titleNumberOfLines={2}
                       description={tags.join(' • ') || opt.source || undefined}
                       disabled={savingAlbum}
                       onPress={() => handleChooseOption(opt)}
